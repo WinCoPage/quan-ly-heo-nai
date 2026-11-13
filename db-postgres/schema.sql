@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
   full_name TEXT,
   address TEXT,
   phone TEXT,
-  role TEXT NOT NULL CHECK (role IN ('admin','staff','viewer')),
+  role TEXT NOT NULL CHECK (role IN ('admin','staff','viewer','market_staff')),
   status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')) DEFAULT 'pending',
   farm_id INTEGER REFERENCES farms(id) ON DELETE SET NULL,
   token_version INTEGER NOT NULL DEFAULT 0,
@@ -129,6 +129,140 @@ ALTER TABLE farms ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active'
 ALTER TABLE farms ADD COLUMN IF NOT EXISTS archived_at TEXT;
 ALTER TABLE farms ADD COLUMN IF NOT EXISTS archived_by INTEGER;
 
+-- Mở rộng role an toàn, giữ nguyên các tài khoản hiện hữu.
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'staff', 'viewer', 'market_staff'));
+
+CREATE TABLE IF NOT EXISTS farm_owners (
+  id SERIAL PRIMARY KEY,
+  full_name TEXT NOT NULL,
+  phone TEXT,
+  address TEXT,
+  note TEXT,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT now_utc_text(),
+  updated_at TEXT NOT NULL DEFAULT now_utc_text()
+);
+
+ALTER TABLE farms ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES farm_owners(id) ON DELETE SET NULL;
+ALTER TABLE farms ADD COLUMN IF NOT EXISTS market_staff_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS barns (
+  id SERIAL PRIMARY KEY,
+  farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  capacity INTEGER CHECK (capacity IS NULL OR capacity > 0),
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT now_utc_text(),
+  updated_at TEXT NOT NULL DEFAULT now_utc_text(),
+  UNIQUE (farm_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS fattening_batches (
+  id SERIAL PRIMARY KEY,
+  farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE RESTRICT,
+  barn_id INTEGER REFERENCES barns(id) ON DELETE SET NULL,
+  batch_code TEXT NOT NULL,
+  batch_type TEXT NOT NULL DEFAULT 'fattening' CHECK (batch_type IN ('fattening', 'piglet')),
+  arrival_date DATE,
+  initial_count INTEGER CHECK (initial_count IS NULL OR initial_count > 0),
+  purchase_weight_kg NUMERIC(14,3) CHECK (purchase_weight_kg IS NULL OR purchase_weight_kg > 0),
+  farm_weight_kg NUMERIC(14,3) CHECK (farm_weight_kg IS NULL OR farm_weight_kg > 0),
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'closed')),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT now_utc_text(),
+  updated_at TEXT NOT NULL DEFAULT now_utc_text(),
+  confirmed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  confirmed_at TEXT,
+  closed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  closed_at TEXT,
+  closed_note TEXT,
+  UNIQUE (farm_id, batch_code)
+);
+
+CREATE TABLE IF NOT EXISTS fattening_sales (
+  id SERIAL PRIMARY KEY,
+  batch_id INTEGER NOT NULL REFERENCES fattening_batches(id) ON DELETE RESTRICT,
+  sale_date DATE NOT NULL,
+  pig_count INTEGER NOT NULL CHECK (pig_count > 0),
+  total_weight_kg NUMERIC(14,3) NOT NULL CHECK (total_weight_kg > 0),
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cancelled')),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT now_utc_text(),
+  updated_at TEXT NOT NULL DEFAULT now_utc_text(),
+  cancelled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  cancelled_at TEXT,
+  cancellation_reason TEXT
+);
+
+CREATE TABLE IF NOT EXISTS fattening_feed_records (
+  id SERIAL PRIMARY KEY,
+  batch_id INTEGER NOT NULL REFERENCES fattening_batches(id) ON DELETE RESTRICT,
+  from_date DATE NOT NULL,
+  to_date DATE NOT NULL,
+  bags NUMERIC(14,3) NOT NULL CHECK (bags > 0),
+  bag_weight_kg NUMERIC(8,3) NOT NULL DEFAULT 25 CHECK (bag_weight_kg > 0),
+  brand TEXT,
+  note TEXT,
+  is_summary BOOLEAN NOT NULL DEFAULT FALSE,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cancelled')),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT now_utc_text(),
+  updated_at TEXT NOT NULL DEFAULT now_utc_text(),
+  cancelled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  cancelled_at TEXT,
+  cancellation_reason TEXT
+);
+
+CREATE TABLE IF NOT EXISTS fattening_mortalities (
+  id SERIAL PRIMARY KEY,
+  batch_id INTEGER NOT NULL REFERENCES fattening_batches(id) ON DELETE RESTRICT,
+  death_date DATE NOT NULL,
+  pig_count INTEGER NOT NULL CHECK (pig_count > 0),
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cancelled')),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT now_utc_text(),
+  updated_at TEXT NOT NULL DEFAULT now_utc_text(),
+  cancelled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  cancelled_at TEXT,
+  cancellation_reason TEXT
+);
+
+CREATE TABLE IF NOT EXISTS fattening_reopen_logs (
+  id SERIAL PRIMARY KEY,
+  batch_id INTEGER NOT NULL REFERENCES fattening_batches(id) ON DELETE RESTRICT,
+  reason TEXT NOT NULL,
+  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  actor_name TEXT,
+  created_at TEXT NOT NULL DEFAULT now_utc_text()
+);
+
+CREATE TABLE IF NOT EXISTS farm_feature_permissions (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
+  feature TEXT NOT NULL CHECK (feature IN ('fattening')),
+  granted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT now_utc_text(),
+  PRIMARY KEY (user_id, farm_id, feature)
+);
+
+ALTER TABLE fattening_batches ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE fattening_batches ADD COLUMN IF NOT EXISTS closed_note TEXT;
+ALTER TABLE fattening_sales ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE fattening_feed_records ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE fattening_mortalities ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+
 CREATE INDEX IF NOT EXISTS idx_users_farm_id ON users(farm_id);
 CREATE INDEX IF NOT EXISTS idx_sows_farm_id ON sows(farm_id);
 CREATE INDEX IF NOT EXISTS idx_sow_care_logs_sow_id ON sow_care_logs(sow_id);
@@ -138,3 +272,11 @@ CREATE INDEX IF NOT EXISTS idx_sow_deletions_deleted_at ON sow_deletions(deleted
 CREATE INDEX IF NOT EXISTS idx_breeding_animals_farm_id ON breeding_animals(farm_id);
 CREATE INDEX IF NOT EXISTS idx_vaccination_events_animal_id ON vaccination_events(animal_id);
 CREATE INDEX IF NOT EXISTS idx_vaccination_events_scheduled_date ON vaccination_events(scheduled_date);
+CREATE INDEX IF NOT EXISTS idx_farms_owner_id ON farms(owner_id);
+CREATE INDEX IF NOT EXISTS idx_farms_market_staff_id ON farms(market_staff_id);
+CREATE INDEX IF NOT EXISTS idx_barns_farm_id_status ON barns(farm_id, status);
+CREATE INDEX IF NOT EXISTS idx_fattening_batches_farm_status_date ON fattening_batches(farm_id, status, arrival_date);
+CREATE INDEX IF NOT EXISTS idx_fattening_sales_batch_date ON fattening_sales(batch_id, sale_date) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_fattening_feed_batch_date ON fattening_feed_records(batch_id, from_date) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_fattening_mortality_batch_date ON fattening_mortalities(batch_id, death_date) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_farm_feature_permissions_farm ON farm_feature_permissions(farm_id, feature);

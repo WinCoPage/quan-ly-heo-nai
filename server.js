@@ -12,6 +12,7 @@ const sowDeletionRoutes = require('./routes/sowDeletions');
 const careLogRoutes = require('./routes/careLogs');
 const auditLogRoutes = require('./routes/auditLogs');
 const vaccinationRoutes = require('./routes/vaccinations');
+const fatteningRoutes = require('./routes/fattening');
 
 const app = express();
 if (process.env.TRUST_PROXY_HOPS) {
@@ -56,6 +57,7 @@ app.use('/api/sow-deletions', sowDeletionRoutes);
 app.use('/api/care-logs', careLogRoutes);
 app.use('/api/audit-logs', auditLogRoutes);
 app.use('/api/vaccinations', vaccinationRoutes);
+app.use('/api/fattening', fatteningRoutes);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Không tìm thấy chức năng' }));
 
 app.use(express.static(path.join(__dirname, 'public')));
@@ -65,9 +67,9 @@ app.get('*', (req, res) => {
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
-  const status = error.status === 413 ? 413 : error.status === 400 || error.type === 'entity.parse.failed' ? 400 : 500;
+  const status = error.status === 413 ? 413 : error.status === 400 || error.type === 'entity.parse.failed' ? 400 : error.code === '23505' ? 409 : 500;
   if (status === 500) console.error('Lỗi xử lý yêu cầu:', error.code || error.name);
-  res.status(status).json({ error: status === 500 ? 'Có lỗi hệ thống. Vui lòng thử lại.' : status === 413 ? 'Dữ liệu quá lớn' : error.type === 'entity.parse.failed' ? 'JSON không hợp lệ' : error.message });
+  res.status(status).json({ error: status === 500 ? 'Có lỗi hệ thống. Vui lòng thử lại.' : status === 413 ? 'Dữ liệu quá lớn' : status === 409 ? 'Mã bị trùng với dữ liệu hiện có.' : error.type === 'entity.parse.failed' ? 'JSON không hợp lệ' : error.message });
 });
 
 if (require.main === module) {

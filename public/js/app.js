@@ -78,7 +78,7 @@ function clearSession() {
   localStorage.removeItem('user');
 }
 
-const ROLE_LABEL = { admin: 'Quản trị viên', staff: 'Nhân viên chăm sóc', viewer: 'Người xem' };
+const ROLE_LABEL = { admin: 'Quản trị viên', staff: 'Nhân viên chăm sóc', viewer: 'Người xem', market_staff: 'Nhân viên thị trường' };
 
 function renderTopbar() {
   if (!state.user) {
@@ -603,6 +603,13 @@ async function renderAdminUsersTab(container) {
       </table></div>
     </div>
     <div class="card">
+      <h3>Nhân viên thị trường</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Họ tên</th><th>Tên đăng nhập</th><th>Trại phụ trách</th><th>Trạng thái</th><th>Hành động</th></tr></thead>
+        <tbody id="marketStaffTbody"><tr><td colspan="5">Đang tải...</td></tr></tbody>
+      </table></div>
+    </div>
+    <div class="card">
       <h3>Người xem (cần duyệt trước khi xem số liệu)</h3>
       <div class="table-wrap"><table>
         <thead><tr><th>Họ tên</th><th>Tên đăng nhập</th><th>Địa chỉ</th><th>Số điện thoại</th><th>Hành động</th></tr></thead>
@@ -617,6 +624,7 @@ async function renderAdminUsersTab(container) {
   async function refresh() {
     const all = await api('/users');
     const staff = all.filter((u) => u.role === 'staff' || u.role === 'admin');
+    const marketStaff = all.filter((u) => u.role === 'market_staff');
     const viewers = all.filter((u) => u.role === 'viewer');
 
     container.querySelector('#staffTbody').innerHTML = staff
@@ -630,6 +638,13 @@ async function renderAdminUsersTab(container) {
       </tr>`
       )
       .join('');
+    container.querySelector('#marketStaffTbody').innerHTML = marketStaff.length
+      ? marketStaff.map((u) => `
+        <tr><td>${safeText(u.full_name)}</td><td>${safeText(u.username)}</td>
+          <td>${safeText(state.farms.filter((f) => Number(f.market_staff_id) === Number(u.id)).map((f) => f.name).join(', ') || 'Chưa gán trại')}</td>
+          <td><span class="badge approved">Đã duyệt</span></td>
+          <td><button class="btn-sm danger" data-del="${u.id}">Xoá</button></td></tr>`).join('')
+      : '<tr><td colspan="5">Chưa có nhân viên thị trường.</td></tr>';
 
     container.querySelector('#viewerTbody').innerHTML =
       viewers.length === 0
@@ -667,13 +682,15 @@ async function renderAdminUsersTab(container) {
     backdrop.className = 'modal-backdrop';
     backdrop.innerHTML = `
       <div class="modal" style="width:420px">
-        <h3>Tạo tài khoản nhân viên chăm sóc</h3>
+        <h3>Tạo tài khoản nhân viên</h3>
         <form id="staffForm">
           <label>Họ và tên</label><input name="full_name" required />
           <label>Tên đăng nhập</label><input name="username" required />
           <label>Mật khẩu</label><input name="password" type="password" required minlength="8" />
-          <label>Trại phụ trách</label>
-          <select name="farm_id">${farmOptions()}</select>
+          <label>Vai trò</label>
+          <select name="role"><option value="staff">Nhân viên chăm sóc</option><option value="market_staff">Nhân viên thị trường</option></select>
+          <label class="staff-farm-label">Trại phụ trách (nhân viên chăm sóc)</label>
+          <select class="staff-farm-select" name="farm_id">${farmOptions()}</select>
           <p class="msg" id="staffMsg"></p>
           <div class="modal-actions">
             <button type="button" class="btn-sm" id="btnCancelStaff">Huỷ</button>
@@ -682,6 +699,11 @@ async function renderAdminUsersTab(container) {
         </form>
       </div>`;
     document.body.appendChild(backdrop);
+    backdrop.querySelector('[name="role"]').addEventListener('change', (event) => {
+      const visible = event.target.value === 'staff';
+      backdrop.querySelector('.staff-farm-label').classList.toggle('hidden', !visible);
+      backdrop.querySelector('.staff-farm-select').classList.toggle('hidden', !visible);
+    });
     backdrop.querySelector('#btnCancelStaff').addEventListener('click', () => backdrop.remove());
     backdrop.querySelector('#staffForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -693,8 +715,8 @@ async function renderAdminUsersTab(container) {
             full_name: fd.get('full_name'),
             username: fd.get('username'),
             password: fd.get('password'),
-            farm_id: fd.get('farm_id'),
-            role: 'staff',
+            farm_id: fd.get('role') === 'staff' ? fd.get('farm_id') : null,
+            role: fd.get('role'),
           }),
         });
         backdrop.remove();
@@ -767,6 +789,7 @@ function renderAdminDashboard() {
     <nav class="tabs-main">
       <button class="active" data-tab="sows">Số liệu heo nái</button>
       <button data-tab="farms">Trại heo</button>
+      <button data-tab="fattening">Heo gột</button>
       <button data-tab="users">Tài khoản</button>
       <button data-tab="deletions">Lịch sử xoá</button>
       <button data-tab="audit">Lịch sử thay đổi</button>
@@ -781,6 +804,7 @@ function renderAdminDashboard() {
     buttons.forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     if (tab === 'sows') renderSowSection(content, { canEdit: true });
     if (tab === 'farms') renderAdminFarmsTab(content);
+    if (tab === 'fattening') renderFatteningDashboard(content, { role: 'admin' });
     if (tab === 'users') renderAdminUsersTab(content);
     if (tab === 'deletions') renderAdminDeletionsTab(content);
     if (tab === 'audit') renderAdminAuditTab(content);
@@ -1155,8 +1179,8 @@ function parseVNDate(str) {
   return y >= 1900 && y <= 9999 && date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d ? date : null;
 }
 
-async function renderViewerDashboard() {
-  $app.innerHTML = `<div class="dash-card">Đang tải dữ liệu...</div>`;
+async function renderViewerDashboard(container = $app) {
+  container.innerHTML = `<div class="dash-card">Đang tải dữ liệu...</div>`;
   await loadFarms();
 
   async function loadAndRender(farmId) {
@@ -1165,7 +1189,7 @@ async function renderViewerDashboard() {
     const alerts = buildAlerts(sows);
     const farm = state.farms.find((f) => f.id === Number(farmId));
 
-    $app.innerHTML = `
+    container.innerHTML = `
       <div class="dashboard-header">
         <h2>Quản lý Heo nái ${farm ? `- ${safeText(farm.name)}` : '- Tất cả các trại'}</h2>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
@@ -1218,7 +1242,7 @@ async function renderViewerDashboard() {
       </div>`;
 
     function renderRows(filter) {
-      const tbody = $app.querySelector('#sowTbody');
+      const tbody = container.querySelector('#sowTbody');
       const filtered = filter
         ? sows.filter((s) => String(s.ma_so_nai).toLowerCase().includes(filter.toLowerCase()))
         : sows;
@@ -1260,8 +1284,8 @@ async function renderViewerDashboard() {
     }
 
     renderRows('');
-    $app.querySelector('#sowSearch').addEventListener('input', (e) => renderRows(e.target.value));
-    $app.querySelector('#farmFilter').addEventListener('change', (e) => loadAndRender(e.target.value));
+    container.querySelector('#sowSearch').addEventListener('input', (e) => renderRows(e.target.value));
+    container.querySelector('#farmFilter').addEventListener('change', (e) => loadAndRender(e.target.value));
   }
 
   loadAndRender('');
@@ -1277,7 +1301,26 @@ function renderApp() {
   }
   if (state.user.role === 'admin') return renderAdminDashboard();
   if (state.user.role === 'staff') return renderStaffDashboard();
-  return renderViewerDashboard();
+  if (state.user.role === 'market_staff') return renderFatteningDashboard($app, { role: 'market_staff' });
+  return renderViewerHome();
+}
+
+function renderViewerHome() {
+  $app.innerHTML = `
+    <nav class="tabs-main">
+      <button class="active" data-viewer-tab="sows">Heo nái</button>
+      <button data-viewer-tab="fattening">Báo cáo Heo gột</button>
+    </nav>
+    <div id="viewerTabContent"></div>`;
+  const content = $app.querySelector('#viewerTabContent');
+  const buttons = $app.querySelectorAll('[data-viewer-tab]');
+  function show(tab) {
+    buttons.forEach((button) => button.classList.toggle('active', button.dataset.viewerTab === tab));
+    if (tab === 'sows') renderViewerDashboard(content);
+    if (tab === 'fattening') renderFatteningDashboard(content, { role: 'viewer' });
+  }
+  buttons.forEach((button) => button.addEventListener('click', () => show(button.dataset.viewerTab)));
+  show('sows');
 }
 
 window.addEventListener('unhandledrejection', event => {

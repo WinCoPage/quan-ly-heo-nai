@@ -6,7 +6,7 @@ const { recordAudit } = require('../utils/audit');
 const asyncHandler = require('../utils/asyncHandler');
 
 const router = express.Router();
-router.use(authRequired);
+router.use(authRequired, requireRole('admin', 'staff', 'viewer'));
 
 // Mọi người dùng đã đăng nhập đều xem được danh sách trại
 router.get('/', asyncHandler(async (req, res) => {

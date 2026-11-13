@@ -45,7 +45,7 @@ router.post('/', transactional(async (req, res) => {
   if (farm_id !== undefined && farm_id !== null && !Number.isInteger(Number(farm_id))) {
     return res.status(400).json({ error: 'Trại không hợp lệ' });
   }
-  if (role !== undefined && !['admin', 'staff', 'viewer'].includes(role)) return res.status(400).json({ error: 'Vai trò không hợp lệ' });
+  if (role !== undefined && !['admin', 'staff', 'viewer', 'market_staff'].includes(role)) return res.status(400).json({ error: 'Vai trò không hợp lệ' });
   const finalRole = role || 'staff';
   if (farm_id != null) {
     const farm = await db.prepare("SELECT id FROM farms WHERE id = ? AND status = 'active'").get(positiveId(farm_id, 'Trại'));
@@ -72,7 +72,7 @@ router.patch('/:id', transactional(async (req, res) => {
 
   const { status, farm_id, full_name, role } = req.body || {};
   if (status !== undefined && !['pending', 'approved', 'rejected'].includes(status)) return res.status(400).json({ error: 'Trạng thái không hợp lệ' });
-  if (role !== undefined && !['admin', 'staff', 'viewer'].includes(role)) return res.status(400).json({ error: 'Vai trò không hợp lệ' });
+  if (role !== undefined && !['admin', 'staff', 'viewer', 'market_staff'].includes(role)) return res.status(400).json({ error: 'Vai trò không hợp lệ' });
   if (full_name !== undefined && !optionalText(full_name, 120, 'Họ tên')) return res.status(400).json({ error: 'Họ tên không được để trống' });
   if (farm_id != null) {
     const farm = await db.prepare("SELECT id FROM farms WHERE id = ? AND status = 'active'").get(positiveId(farm_id, 'Trại'));

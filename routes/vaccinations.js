@@ -8,7 +8,7 @@ const transactional = require('../middleware/transaction');
 const asyncHandler = require('../utils/asyncHandler');
 
 const router = express.Router();
-router.use(authRequired);
+router.use(authRequired, requireRole('admin', 'staff', 'viewer'));
 
 const HEIFER_SCHEDULE = [
   ['Tẩy ký sinh trùng', 2],

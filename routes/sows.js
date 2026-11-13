@@ -8,7 +8,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const vaccinationRoutes = require('./vaccinations');
 
 const router = express.Router();
-router.use(authRequired);
+router.use(authRequired, requireRole('admin', 'staff', 'viewer'));
 
 const EDITABLE_FIELDS = [
   'stt',

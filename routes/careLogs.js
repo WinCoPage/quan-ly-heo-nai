@@ -1,12 +1,12 @@
 const express = require('express');
 const ExcelJS = require('exceljs');
 const db = require('../db');
-const { authRequired } = require('../middleware/auth');
+const { authRequired, requireRole } = require('../middleware/auth');
 const { positiveId } = require('../utils/validation');
 const asyncHandler = require('../utils/asyncHandler');
 
 const router = express.Router();
-router.use(authRequired);
+router.use(authRequired, requireRole('admin', 'staff', 'viewer'));
 
 router.get('/export', asyncHandler(async (req, res) => {
   const requestedFarmId = req.query.farm_id ? positiveId(req.query.farm_id, 'Trại') : null;

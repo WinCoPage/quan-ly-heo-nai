@@ -9,6 +9,7 @@
     "create-admin": "node scripts/create-admin.js",
     "migrate:pg": "node scripts/migrate-sqlite-to-postgres.js",
     "backup:pg": "node scripts/backup-postgres.js",
+    "test:fattening": "node --test tests/fattening.test.js",
     "generate-secret": "node -e \"console.log(require('crypto').randomBytes(48).toString('base64url'))\"",
     "test": "node --test tests/*.test.js"
   },

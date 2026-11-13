@@ -231,6 +231,20 @@ table th { background: #eef4ee; position: sticky; top: 0; }
 .form-grid input, .form-grid select {
   width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px;
 }
+.form-grid input[type="checkbox"], .close-batch-form input[type="checkbox"] { width: auto; }
+.fattening-tabs { overflow-x: auto; }
+.transaction-forms { margin-top: 16px; }
+.transaction-forms > form { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.transaction-forms h4 { margin: 0 0 8px; }
+.close-batch-form { display: grid; gap: 10px; margin: 16px 0; max-width: 640px; }
+.close-batch-form input:not([type="checkbox"]) { display: block; width: 100%; padding: 7px 8px; border: 1px solid var(--border); border-radius: 6px; }
+.cancelled-row { color: #777; text-decoration: line-through; }
+@media (max-width: 640px) {
+  .fattening-tabs { gap: 2px; }
+  .fattening-tabs button { white-space: nowrap; padding: 8px; }
+  .form-grid { grid-template-columns: 1fr; }
+  .transaction-forms { grid-template-columns: 1fr; }
+}
 .modal-actions { margin-top: 16px; display: flex; justify-content: flex-end; gap: 10px; }
 
 /* ---------- Viewer dashboard ---------- */

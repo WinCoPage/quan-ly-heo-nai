@@ -46,3 +46,17 @@
 - Phiên vẫn lưu trong localStorage; đã bổ sung escape và CSP nhưng cần tiếp tục giữ kỷ luật xử lý dữ liệu khi thêm giao diện mới.
 - Chưa kiểm thử tải hoặc xử lý xung đột khi hai người cùng sửa một bản ghi. Hiện lần lưu sau ghi đè giá trị trường được gửi.
 - Chưa có mô hình lịch sử riêng cho từng chu kỳ sinh sản. Cần thống nhất nghiệp vụ trước khi tính các chỉ số thụ thai và phối lại chuyên sâu.
+
+## Cập nhật phân hệ Heo gột — 13/11/2026
+
+Đã bổ sung trong mã nguồn, chưa chạy migration trên PostgreSQL production và chưa triển khai lại Render.
+
+- Bổ sung hồ sơ chủ trại, gán nhân viên thị trường cho trại, quản lý chuồng và cấp quyền xem Heo gột theo từng trại.
+- Bổ sung lứa nháp/đang nuôi/đã đóng, nhiều đợt bán, ghi cám, ghi chết, hủy có lý do, xác nhận đóng và admin mở lại.
+- Báo cáo dùng chung phép tính cho API và Excel; chi tiết Excel có các sheet tổng hợp, bán, cám và chết.
+- Các thay đổi lược đồ idempotent nằm trong `db-postgres/schema.sql` và được chạy khi ứng dụng khởi động. Sao lưu JSON dự phòng gồm các bảng đã có và ghi rõ các bảng mới chưa được tạo.
+- `market_staff` không được dùng API heo nái, chăm sóc, vaccine hoặc danh sách trại cũ. Quyền của viewer trong phân hệ mới mặc định chưa cấp.
+- Kiểm tra gần nhất: `node --check` trên 12 tệp JavaScript đã sửa, `node --test tests/fattening.test.js` (6/6 test đạt), và xác nhận `package.json` parse hợp lệ. Có test xác nhận tồn đàn theo thứ tự ngày; báo cáo lấy dữ liệu theo lô thay vì truy vấn riêng từng lứa.
+- Chưa chạy kiểm thử API với PostgreSQL, chưa kiểm tra giao diện trên trình duyệt/điện thoại và chưa thử Excel endpoint thực tế. Không chạy bộ test tích hợp cũ vì test đó có thể `TRUNCATE` toàn bộ database đặt trong `DATABASE_URL`.
+
+Trước khi cập nhật Render: sao lưu và kiểm tra khả năng khôi phục Neon; kiểm thử schema trên database staging; tạo tài khoản `market_staff` qua trang quản trị; gán người phụ trách cho các trại; cấp quyền Heo gột cho viewer theo từng trại nếu cần. Migration sẽ chạy khi phiên bản ứng dụng mới khởi động, vì vậy chỉ triển khai sau khi đã xác nhận sao lưu và lịch bảo trì.

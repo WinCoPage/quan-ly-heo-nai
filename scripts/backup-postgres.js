@@ -17,7 +17,16 @@ if (!DATABASE_URL) {
 
 const BACKUP_DIR = process.env.BACKUP_DIR || path.join(__dirname, '..', 'backups');
 const RETENTION = Number(process.env.BACKUP_RETENTION) || 14;
-const TABLES = ['farms', 'users', 'sows', 'sow_care_logs', 'sow_deletions', 'audit_logs'];
+const TABLES = [
+  'farm_owners', 'farms', 'users', 'sows', 'sow_care_logs', 'sow_deletions', 'audit_logs',
+  'breeding_animals', 'vaccination_events', 'barns', 'fattening_batches', 'fattening_sales',
+  'fattening_feed_records', 'fattening_mortalities', 'fattening_reopen_logs',
+  { name: 'farm_feature_permissions', orderBy: 'farm_id, user_id, feature' },
+];
+
+function quoteIdentifier(identifier) {
+  return `"${identifier.replace(/"/g, '""')}"`;
+}
 
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -41,8 +50,26 @@ async function jsonFallback() {
   });
   const dump = {};
   try {
-    for (const table of TABLES) {
-      const { rows } = await pool.query(`SELECT * FROM ${table} ORDER BY id`);
+    const tableNames = TABLES.map((entry) => typeof entry === 'string' ? entry : entry.name);
+    const existing = await pool.query(
+      `SELECT table_name FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = ANY($1::text[])`,
+      [tableNames]
+    );
+    const existingTables = new Set(existing.rows.map((row) => row.table_name));
+    for (const required of ['farms', 'users']) {
+      if (!existingTables.has(required)) throw new Error(`Không tìm thấy bảng bắt buộc ${required}`);
+    }
+    const missing = tableNames.filter((table) => !existingTables.has(table));
+    if (missing.length) console.warn(`Bỏ qua các bảng chưa tồn tại: ${missing.join(', ')}`);
+    for (const entry of TABLES) {
+      const table = typeof entry === 'string' ? entry : entry.name;
+      if (!existingTables.has(table)) continue;
+      const orderBy = typeof entry === 'string' ? 'id' : entry.orderBy;
+      const orderSql = orderBy.split(',').map((column) => quoteIdentifier(column.trim())).join(', ');
+      const { rows } = await pool.query(
+        `SELECT * FROM public.${quoteIdentifier(table)} ORDER BY ${orderSql}`
+      );
       dump[table] = rows;
     }
   } finally {
