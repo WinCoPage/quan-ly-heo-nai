@@ -52,7 +52,7 @@ async function main() {
   console.log(`Đọc dữ liệu từ SQLite: ${sqlitePath}`);
   const sqlite = new DatabaseSync(sqlitePath);
 
-  const client = await db.pool.connect();
+  const client = await db.acquireClient();
   try {
     await client.query('BEGIN');
     for (const table of TABLES) {

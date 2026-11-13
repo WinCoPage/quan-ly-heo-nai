@@ -23,6 +23,21 @@ const pool = new Pool({
   max: Number(process.env.PG_POOL_MAX) || 10,
 });
 
+const connectionSetup = new WeakMap();
+pool.on('connect', (client) => {
+  const setup = new Promise((resolve, reject) => {
+    client.query('SET search_path TO public', (error) => {
+      if (error) {
+        console.error('Không thể đặt PostgreSQL search_path:', error.message);
+        reject(error);
+      } else {
+        resolve();
+      }
+    });
+  });
+  connectionSetup.set(client, setup);
+});
+
 pool.on('error', (error) => {
   // Lỗi trên kết nối rảnh trong pool, không liên quan tới một truy vấn cụ thể.
   console.error('Lỗi kết nối PostgreSQL ngoài luồng truy vấn:', error.message);
@@ -31,8 +46,29 @@ pool.on('error', (error) => {
 // Cho phép route trong cùng một request dùng chung 1 client khi nằm trong giao dịch.
 const txStorage = new AsyncLocalStorage();
 
-function currentExecutor() {
-  return txStorage.getStore()?.client || pool;
+async function acquireClient() {
+  const client = await pool.connect();
+  try {
+    await connectionSetup.get(client);
+    return client;
+  } catch (error) {
+    client.release(error);
+    throw error;
+  }
+}
+
+async function execute(sql, params = []) {
+  const transactionClient = txStorage.getStore()?.client;
+  if (transactionClient) {
+    await connectionSetup.get(transactionClient);
+    return transactionClient.query(toPgQuery(sql), params.length ? params : undefined);
+  }
+  const client = await acquireClient();
+  try {
+    return await client.query(toPgQuery(sql), params.length ? params : undefined);
+  } finally {
+    client.release();
+  }
 }
 
 // Chuyển placeholder kiểu SQLite/better-sqlite3 (?) sang PostgreSQL ($1, $2, ...)
@@ -42,7 +78,7 @@ function toPgQuery(sql) {
 }
 
 async function run(sql, params = []) {
-  const result = await currentExecutor().query(toPgQuery(sql), params);
+  const result = await execute(sql, params);
   return {
     changes: result.rowCount,
     lastInsertRowid: result.rows[0]?.id,
@@ -51,12 +87,12 @@ async function run(sql, params = []) {
 }
 
 async function get(sql, params = []) {
-  const result = await currentExecutor().query(toPgQuery(sql), params);
+  const result = await execute(sql, params);
   return result.rows[0];
 }
 
 async function all(sql, params = []) {
-  const result = await currentExecutor().query(toPgQuery(sql), params);
+  const result = await execute(sql, params);
   return result.rows;
 }
 
@@ -69,12 +105,12 @@ function prepare(sql) {
 }
 
 async function query(sql, params = []) {
-  return currentExecutor().query(toPgQuery(sql), params);
+  return execute(sql, params);
 }
 
 // Chạy handler bên trong 1 giao dịch PostgreSQL dùng chung 1 client từ pool.
 async function withTransaction(fn) {
-  const client = await pool.connect();
+  const client = await acquireClient();
   try {
     await client.query('BEGIN');
     const result = await txStorage.run({ client }, fn);
@@ -90,10 +126,10 @@ async function withTransaction(fn) {
 
 async function initSchema() {
   const schemaSql = fs.readFileSync(path.join(__dirname, 'db-postgres', 'schema.sql'), 'utf8');
-  await pool.query(schemaSql);
-  const { rows } = await pool.query('SELECT COUNT(*)::int AS c FROM farms');
+  await execute(schemaSql);
+  const { rows } = await execute('SELECT COUNT(*)::int AS c FROM farms');
   if (rows[0].c === 0) {
-    await pool.query('INSERT INTO farms (name, address) VALUES ($1, $2)', ['Trại 1', '']);
+    await execute('INSERT INTO farms (name, address) VALUES ($1, $2)', ['Trại 1', '']);
   }
 }
 
@@ -106,4 +142,4 @@ async function close() {
   await pool.end();
 }
 
-module.exports = { prepare, query, pool, withTransaction, ready, close };
+module.exports = { prepare, query, pool, acquireClient, withTransaction, ready, close };

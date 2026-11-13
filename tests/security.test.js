@@ -47,8 +47,8 @@ async function request(url, method = 'GET', body, auth) {
 before(async () => {
   await db.ready;
   // Xoá trắng CSDL kiểm thử và tái tạo trại mặc định (id = 1) trước khi chạy bộ kiểm thử.
-  await db.pool.query('TRUNCATE farms, users, sows, sow_care_logs, sow_deletions, audit_logs RESTART IDENTITY CASCADE');
-  await db.pool.query("INSERT INTO farms (name, address) VALUES ('Trại 1', '')");
+  await db.query('TRUNCATE farms, users, sows, sow_care_logs, sow_deletions, audit_logs RESTART IDENTITY CASCADE');
+  await db.query("INSERT INTO farms (name, address) VALUES ('Trại 1', '')");
   server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   base = 'http://127.0.0.1:' + server.address().port;
