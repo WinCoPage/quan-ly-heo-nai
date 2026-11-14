@@ -11,7 +11,7 @@ const router = express.Router();
 router.use(authRequired, requireRole('admin'));
 
 const PUBLIC_FIELDS =
-  'id, username, full_name, address, phone, role, status, farm_id, created_at';
+  'id, username, full_name, address, phone, role, status, farm_id, can_care, can_manage_farm, created_at';
 
 // Danh sách toàn bộ người dùng (lọc theo role/status nếu truyền query)
 router.get('/', asyncHandler(async (req, res) => {
@@ -32,7 +32,7 @@ router.get('/', asyncHandler(async (req, res) => {
 
 // Admin tạo trực tiếp tài khoản nhân viên chăm sóc (được duyệt luôn)
 router.post('/', transactional(async (req, res) => {
-  const { username, password, full_name, farm_id, role } = req.body || {};
+  const { username, password, full_name, farm_id, role, can_care, can_manage_farm } = req.body || {};
   if (typeof username !== 'string' || !/^[A-Za-z0-9._-]{3,64}$/.test(username)) {
     return res.status(400).json({ error: 'Tên đăng nhập không hợp lệ' });
   }
@@ -46,6 +46,10 @@ router.post('/', transactional(async (req, res) => {
     return res.status(400).json({ error: 'Trại không hợp lệ' });
   }
   if (role !== undefined && !['admin', 'staff', 'viewer', 'market_staff'].includes(role)) return res.status(400).json({ error: 'Vai trò không hợp lệ' });
+  if ((can_care !== undefined && typeof can_care !== 'boolean') ||
+      (can_manage_farm !== undefined && typeof can_manage_farm !== 'boolean')) {
+    return res.status(400).json({ error: 'Quyền tài khoản không hợp lệ' });
+  }
   const finalRole = role || 'staff';
   if (farm_id != null) {
     const farm = await db.prepare("SELECT id FROM farms WHERE id = ? AND status = 'active'").get(positiveId(farm_id, 'Trại'));
@@ -57,9 +61,15 @@ router.post('/', transactional(async (req, res) => {
   const hash = bcrypt.hashSync(password, 10);
   const info = await db
     .prepare(
-      "INSERT INTO users (username, password_hash, full_name, role, status, farm_id) VALUES (?, ?, ?, ?, 'approved', ?) RETURNING id"
+      `INSERT INTO users
+       (username, password_hash, full_name, role, status, farm_id, can_care, can_manage_farm)
+       VALUES (?, ?, ?, ?, 'approved', ?, ?, ?) RETURNING id`
     )
-    .run(username, hash, full_name || username, finalRole, farm_id || null);
+    .run(
+      username, hash, full_name || username, finalRole, farm_id || null,
+      finalRole === 'staff' && can_care !== false,
+      finalRole === 'staff' && can_manage_farm !== false
+    );
   await recordAudit(db, req.user, 'user', info.lastInsertRowid, 'create', null, await db.prepare('SELECT ' + PUBLIC_FIELDS + ' FROM users WHERE id = ?').get(info.lastInsertRowid));
   res.status(201).json({ id: info.lastInsertRowid });
 }));
@@ -70,35 +80,48 @@ router.patch('/:id', transactional(async (req, res) => {
   const user = await db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!user) return res.status(404).json({ error: 'Không tìm thấy người dùng' });
 
-  const { status, farm_id, full_name, role } = req.body || {};
+  const { status, farm_id, full_name, role, can_care, can_manage_farm } = req.body || {};
   if (status !== undefined && !['pending', 'approved', 'rejected'].includes(status)) return res.status(400).json({ error: 'Trạng thái không hợp lệ' });
   if (role !== undefined && !['admin', 'staff', 'viewer', 'market_staff'].includes(role)) return res.status(400).json({ error: 'Vai trò không hợp lệ' });
+  if ((can_care !== undefined && typeof can_care !== 'boolean') ||
+      (can_manage_farm !== undefined && typeof can_manage_farm !== 'boolean')) {
+    return res.status(400).json({ error: 'Quyền tài khoản không hợp lệ' });
+  }
   if (full_name !== undefined && !optionalText(full_name, 120, 'Họ tên')) return res.status(400).json({ error: 'Họ tên không được để trống' });
   if (farm_id != null) {
     const farm = await db.prepare("SELECT id FROM farms WHERE id = ? AND status = 'active'").get(positiveId(farm_id, 'Trại'));
-    if (!farm) return res.status(400).json({ error: 'Trại không tồn tại hoặc đã lưu trữ' });
+    if (!farm && Number(farm_id) !== Number(user.farm_id)) {
+      return res.status(400).json({ error: 'Trại không tồn tại hoặc đã lưu trữ' });
+    }
   }
   const next = {
     status: status || user.status,
     farm_id: farm_id !== undefined ? farm_id : user.farm_id,
     full_name: full_name !== undefined ? full_name : user.full_name,
     role: role || user.role,
+    can_care: can_care !== undefined ? can_care : user.can_care,
+    can_manage_farm: can_manage_farm !== undefined ? can_manage_farm : user.can_manage_farm,
   };
   if (user.role === 'admin' && user.status === 'approved' && (next.role !== 'admin' || next.status !== 'approved') &&
       (await db.prepare("SELECT COUNT(*)::int AS n FROM users WHERE role = 'admin' AND status = 'approved'").get()).n <= 1) {
     return res.status(400).json({ error: 'Phải giữ ít nhất một quản trị viên đang hoạt động' });
   }
-  await db.prepare('UPDATE users SET status = ?, farm_id = ?, full_name = ?, role = ? WHERE id = ?').run(
+  await db.prepare(
+    'UPDATE users SET status = ?, farm_id = ?, full_name = ?, role = ?, can_care = ?, can_manage_farm = ? WHERE id = ?'
+  ).run(
     next.status,
     next.farm_id,
     next.full_name,
     next.role,
+    next.can_care,
+    next.can_manage_farm,
     id
   );
-  if (next.role !== user.role || next.status !== user.status || String(next.farm_id) !== String(user.farm_id)) {
+  if (next.role !== user.role || next.status !== user.status || String(next.farm_id) !== String(user.farm_id) ||
+      next.can_care !== user.can_care || next.can_manage_farm !== user.can_manage_farm) {
     await db.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').run(id);
   }
-  await recordAudit(db, req.user, 'user', user.id, 'update', user, await db.prepare('SELECT id, username, full_name, role, status, farm_id FROM users WHERE id = ?').get(id));
+  await recordAudit(db, req.user, 'user', user.id, 'update', user, await db.prepare(`SELECT ${PUBLIC_FIELDS} FROM users WHERE id = ?`).get(id));
   res.json({ message: 'Cập nhật thành công' });
 }));
 

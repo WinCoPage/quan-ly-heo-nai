@@ -116,13 +116,15 @@ router.post('/login', rateLimit(60, LOGIN_WINDOW_MS), asyncHandler(async (req, r
       full_name: user.full_name,
       role: user.role,
       farm_id: user.farm_id,
+      can_care: user.can_care,
+      can_manage_farm: user.can_manage_farm,
     },
   });
 }));
 
 router.get('/me', authRequired, asyncHandler(async (req, res) => {
   const user = await db
-    .prepare('SELECT id, username, full_name, role, status, farm_id FROM users WHERE id = ?')
+    .prepare('SELECT id, username, full_name, role, status, farm_id, can_care, can_manage_farm FROM users WHERE id = ?')
     .get(req.user.id);
   if (!user) return res.status(404).json({ error: 'Không tìm thấy người dùng' });
   res.json(user);

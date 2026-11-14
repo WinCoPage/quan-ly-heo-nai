@@ -60,3 +60,14 @@
 - Chưa chạy kiểm thử API với PostgreSQL, chưa kiểm tra giao diện trên trình duyệt/điện thoại và chưa thử Excel endpoint thực tế. Không chạy bộ test tích hợp cũ vì test đó có thể `TRUNCATE` toàn bộ database đặt trong `DATABASE_URL`.
 
 Trước khi cập nhật Render: sao lưu và kiểm tra khả năng khôi phục Neon; kiểm thử schema trên database staging; tạo tài khoản `market_staff` qua trang quản trị; gán người phụ trách cho các trại; cấp quyền Heo gột cho viewer theo từng trại nếu cần. Migration sẽ chạy khi phiên bản ứng dụng mới khởi động, vì vậy chỉ triển khai sau khi đã xác nhận sao lưu và lịch bảo trì.
+
+## Cập nhật quyền tài khoản nhân viên — 14/11/2026
+
+Đã bổ sung trong mã nguồn, chưa triển khai Render:
+
+- Admin có thể gán/chuyển nhân viên chăm sóc sang trại đang hoạt động, bật/tắt riêng quyền chăm sóc và quyền quản lý trại/heo nái.
+- Quyền chăm sóc kiểm soát xem, ghi và xuất nhật ký chăm sóc. Quyền quản lý giới hạn việc sửa heo nái, lịch tiêm và thông tin của trại được gán; không cấp quyền tạo/lưu trữ trại.
+- API kiểm tra quyền ở máy chủ; thay trại hoặc quyền thu hồi phiên đăng nhập. Dữ liệu và nhật ký cũ được giữ nguyên.
+- Tài khoản nhân viên hiện hữu giữ nguyên hành vi qua mặc định quyền bật khi migration thêm cột; tài khoản mới có thể cấu hình ngay lúc tạo.
+- Đã kiểm thử migration từ schema cũ và API cấp quyền/chuyển trại/thu hồi phiên trên PostgreSQL cục bộ riêng; đã thử giao diện quản trị bằng trình duyệt với dữ liệu thử. Không chạy bộ test tích hợp cũ có thể xoá dữ liệu database vận hành.
+- Kiểm thử phân quyền dùng `tests/staff-permissions.test.js` và yêu cầu database PostgreSQL cục bộ riêng đã nạp schema cũ cùng tài khoản `legacy_staff`; test từ chối các địa chỉ database khác.

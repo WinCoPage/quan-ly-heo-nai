@@ -1,7 +1,7 @@
 const transactional = require('../middleware/transaction');
 const express = require('express');
 const db = require('../db');
-const { authRequired, requireRole } = require('../middleware/auth');
+const { authRequired, requireRole, requireStaffPermission } = require('../middleware/auth');
 const { recordAudit } = require('../utils/audit');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -31,7 +31,7 @@ router.post('/', requireRole('admin'), transactional(async (req, res) => {
   res.status(201).json({ id: info.lastInsertRowid });
 }));
 
-router.patch('/:id', requireRole('admin'), transactional(async (req, res) => {
+router.patch('/:id', requireRole('admin', 'staff'), requireStaffPermission('can_manage_farm'), transactional(async (req, res) => {
   const { name, address } = req.body || {};
   if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 120)) {
     return res.status(400).json({ error: 'Tên trại không hợp lệ' });
@@ -41,6 +41,12 @@ router.patch('/:id', requireRole('admin'), transactional(async (req, res) => {
   }
   const farm = await db.prepare('SELECT * FROM farms WHERE id = ?').get(req.params.id);
   if (!farm) return res.status(404).json({ error: 'Không tìm thấy trại' });
+  if (req.user.role !== 'admin' && (req.user.role !== 'staff' || Number(req.user.farm_id) !== Number(farm.id))) {
+    return res.status(403).json({ error: 'Chỉ được quản lý thông tin trại đã được gán' });
+  }
+  if (req.user.role !== 'admin' && farm.status !== 'active') {
+    return res.status(403).json({ error: 'Không thể cập nhật trại đã lưu trữ' });
+  }
   await db.prepare('UPDATE farms SET name = ?, address = ? WHERE id = ?').run(
     name || farm.name,
     address !== undefined ? address : farm.address,

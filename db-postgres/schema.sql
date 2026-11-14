@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL CHECK (role IN ('admin','staff','viewer','market_staff')),
   status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')) DEFAULT 'pending',
   farm_id INTEGER REFERENCES farms(id) ON DELETE SET NULL,
+  can_care BOOLEAN NOT NULL DEFAULT FALSE,
+  can_manage_farm BOOLEAN NOT NULL DEFAULT FALSE,
   token_version INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT now_utc_text()
 );
@@ -123,6 +125,10 @@ CREATE TABLE IF NOT EXISTS vaccination_events (
 
 -- An toàn cho lược đồ cũ hơn (thêm cột nếu còn thiếu khi nâng cấp).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS can_care BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS can_manage_farm BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE users ALTER COLUMN can_care SET DEFAULT FALSE;
+ALTER TABLE users ALTER COLUMN can_manage_farm SET DEFAULT FALSE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS address TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT;
 ALTER TABLE farms ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';

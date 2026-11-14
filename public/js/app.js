@@ -364,7 +364,7 @@ async function openCareLogModal(sow, canEdit) {
   refreshLogs();
 }
 
-async function renderSowSection(container, { canEdit }) {
+async function renderSowSection(container, { canEdit, canCare = state.user.role === 'admin' || state.user.can_care === true }) {
   await loadFarms();
   const isAdmin = state.user.role === 'admin';
   if (container._careTimer) clearInterval(container._careTimer);
@@ -384,7 +384,7 @@ async function renderSowSection(container, { canEdit }) {
         </table>
       </div>
     </div>`;
-  container.insertAdjacentHTML(
+  if (canCare) container.insertAdjacentHTML(
     'beforeend',
     `<div class="care-panel">
       <div class="care-panel-header">
@@ -399,7 +399,7 @@ async function renderSowSection(container, { canEdit }) {
           <option value="Bất thường / cần xử lý">Bất thường / cần xử lý</option>
         </select></label>
         <label class="care-note-field">Ghi chú chăm sóc<input id="careNote" placeholder="VD: đã cho ăn, kiểm tra sức khoẻ..." /></label>
-        <button class="btn-sm primary care-submit" id="btnCareSubmit" ${canEdit ? '' : 'disabled'}>Ghi nhận</button>
+        <button class="btn-sm primary care-submit" id="btnCareSubmit">Ghi nhận</button>
       </div>
       <div class="care-history-header"><strong>Lịch sử ghi nhận</strong><span id="careLastUpdate">Chưa chọn heo nái</span></div>
       <button class="btn-sm export-btn" id="btnExportLogs">Xuất nhật ký ra Excel</button>
@@ -475,12 +475,14 @@ async function renderSowSection(container, { canEdit }) {
       return;
     }
     const sows = await api(`/sows?farm_id=${farmId}`);
-    if (!container.isConnected || !container.querySelector('#careSowSelect')) return;
+    if (!container.isConnected) return;
     renderOverdueAlert(sows);
     const careSelect = container.querySelector('#careSowSelect');
-    const selectedCareId = careSelect.value;
-    careSelect.innerHTML = '<option value="">Chọn heo nái</option>' + sows.map((s) => `<option value="${escapeHtml(s.id)}">${safeText(s.ma_so_nai)} - ${safeText(s.dong_nai || 'Chưa rõ dòng')}</option>`).join('');
-    if (selectedCareId && sows.some((s) => String(s.id) === selectedCareId)) careSelect.value = selectedCareId;
+    if (careSelect) {
+      const selectedCareId = careSelect.value;
+      careSelect.innerHTML = '<option value="">Chọn heo nái</option>' + sows.map((s) => `<option value="${escapeHtml(s.id)}">${safeText(s.ma_so_nai)} - ${safeText(s.dong_nai || 'Chưa rõ dòng')}</option>`).join('');
+      if (selectedCareId && sows.some((s) => String(s.id) === selectedCareId)) careSelect.value = selectedCareId;
+    }
     if (sows.length === 0) {
       tbody.innerHTML = `<tr><td colspan="20">Chưa có dữ liệu heo nái.</td></tr>`;
       return;
@@ -492,7 +494,7 @@ async function renderSowSection(container, { canEdit }) {
         ${SOW_COLUMNS.map((c) => `<td>${safeText(s[c.key])}</td>`).join('')}
         <td>
           ${canEdit ? `<button class="btn-sm" data-edit="${s.id}">Sửa</button>` : ''}
-          <button class="btn-sm" data-log="${s.id}">Nhật ký</button>
+          ${canCare ? `<button class="btn-sm" data-log="${s.id}">Nhật ký</button>` : ''}
           ${canEdit ? `<button class="btn-sm danger" data-del="${s.id}">Xoá</button>` : ''}
         </td>
       </tr>`
@@ -546,11 +548,10 @@ async function renderSowSection(container, { canEdit }) {
     if (lastUpdate.isConnected) lastUpdate.textContent = `Cập nhật ${new Date().toLocaleTimeString('vi-VN')}`;
   }
 
-  container.querySelector('#careSowSelect').addEventListener('change', refreshCareHistory);
-  container.querySelector('#btnCareSubmit').addEventListener('click', async () => {
+  if (canCare) container.querySelector('#careSowSelect').addEventListener('change', refreshCareHistory);
+  if (canCare) container.querySelector('#btnCareSubmit').addEventListener('click', async () => {
     const sowId = container.querySelector('#careSowSelect').value;
     if (!sowId) return alert('Vui lòng chọn mã số nái');
-    if (!canEdit) return;
     await api(`/sows/${sowId}/logs`, {
       method: 'POST',
       body: JSON.stringify({
@@ -561,7 +562,7 @@ async function renderSowSection(container, { canEdit }) {
     container.querySelector('#careNote').value = '';
     await refreshCareHistory();
   });
-  container.querySelector('#btnExportLogs').addEventListener('click', async () => {
+  if (canCare) container.querySelector('#btnExportLogs').addEventListener('click', async () => {
     try {
       await downloadCareLogs();
     } catch (error) {
@@ -569,7 +570,7 @@ async function renderSowSection(container, { canEdit }) {
     }
   });
 
-  container._careTimer = setInterval(async () => {
+  if (canCare) container._careTimer = setInterval(async () => {
     await loadSows();
     await refreshCareHistory();
   }, 15000);
@@ -598,8 +599,8 @@ async function renderAdminUsersTab(container) {
         <button class="btn-sm primary" id="btnAddStaff">+ Tạo tài khoản nhân viên</button>
       </div>
       <div class="table-wrap"><table>
-        <thead><tr><th>Họ tên</th><th>Tên đăng nhập</th><th>Trại</th><th>Trạng thái</th><th>Hành động</th></tr></thead>
-        <tbody id="staffTbody"><tr><td colspan="5">Đang tải...</td></tr></tbody>
+        <thead><tr><th>Họ tên</th><th>Tên đăng nhập</th><th>Trại phụ trách</th><th>Chăm sóc</th><th>Quản lý trại</th><th>Trạng thái</th><th>Hành động</th></tr></thead>
+        <tbody id="staffTbody"><tr><td colspan="7">Đang tải...</td></tr></tbody>
       </table></div>
     </div>
     <div class="card">
@@ -618,7 +619,7 @@ async function renderAdminUsersTab(container) {
     </div>`;
 
   function farmName(id) {
-    return state.farms.find((f) => f.id === id)?.name || '-';
+    return state.farms.find((f) => Number(f.id) === Number(id))?.name || (id ? `Trại lưu trữ (#${safeText(id)})` : '-');
   }
 
   async function refresh() {
@@ -633,11 +634,19 @@ async function renderAdminUsersTab(container) {
       <tr>
         <td>${safeText(u.full_name)}</td><td>${safeText(u.username)}</td>
         <td>${safeText(u.role === 'admin' ? 'Toàn bộ' : farmName(u.farm_id))}</td>
+        <td>${u.role === 'admin' ? '—' : (u.can_care ? 'Có' : 'Không')}</td>
+        <td>${u.role === 'admin' ? '—' : (u.can_manage_farm ? 'Có' : 'Không')}</td>
         <td><span class="badge approved">${u.role === 'admin' ? 'Quản trị' : 'Đã duyệt'}</span></td>
-        <td>${u.role === 'admin' ? '-' : `<button class="btn-sm danger" data-del="${u.id}">Xoá</button>`}</td>
+        <td>${u.role === 'admin' ? '-' : `<button class="btn-sm" data-staff-access="${u.id}">Trại & quyền</button> <button class="btn-sm danger" data-del="${u.id}">Xoá</button>`}</td>
       </tr>`
       )
       .join('');
+    container.querySelectorAll('[data-staff-access]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const user = staff.find((item) => item.id === Number(button.dataset.staffAccess));
+        if (user && user.role === 'staff') openStaffAccessModal(user, refresh);
+      });
+    });
     container.querySelector('#marketStaffTbody').innerHTML = marketStaff.length
       ? marketStaff.map((u) => `
         <tr><td>${safeText(u.full_name)}</td><td>${safeText(u.username)}</td>
@@ -689,8 +698,12 @@ async function renderAdminUsersTab(container) {
           <label>Mật khẩu</label><input name="password" type="password" required minlength="8" />
           <label>Vai trò</label>
           <select name="role"><option value="staff">Nhân viên chăm sóc</option><option value="market_staff">Nhân viên thị trường</option></select>
-          <label class="staff-farm-label">Trại phụ trách (nhân viên chăm sóc)</label>
-          <select class="staff-farm-select" name="farm_id">${farmOptions()}</select>
+          <label class="staff-farm-label">Trại phụ trách</label>
+          <select class="staff-farm-select" name="farm_id"><option value="">Chưa gán trại</option>${farmOptions()}</select>
+          <div class="staff-permissions">
+            <label><input type="checkbox" name="can_care" checked /> Quyền chăm sóc</label>
+            <label><input type="checkbox" name="can_manage_farm" checked /> Quản lý trại và heo nái</label>
+          </div>
           <p class="msg" id="staffMsg"></p>
           <div class="modal-actions">
             <button type="button" class="btn-sm" id="btnCancelStaff">Huỷ</button>
@@ -703,6 +716,7 @@ async function renderAdminUsersTab(container) {
       const visible = event.target.value === 'staff';
       backdrop.querySelector('.staff-farm-label').classList.toggle('hidden', !visible);
       backdrop.querySelector('.staff-farm-select').classList.toggle('hidden', !visible);
+      backdrop.querySelector('.staff-permissions').classList.toggle('hidden', !visible);
     });
     backdrop.querySelector('#btnCancelStaff').addEventListener('click', () => backdrop.remove());
     backdrop.querySelector('#staffForm').addEventListener('submit', async (e) => {
@@ -715,7 +729,9 @@ async function renderAdminUsersTab(container) {
             full_name: fd.get('full_name'),
             username: fd.get('username'),
             password: fd.get('password'),
-            farm_id: fd.get('role') === 'staff' ? fd.get('farm_id') : null,
+            farm_id: fd.get('role') === 'staff' && fd.get('farm_id') ? fd.get('farm_id') : null,
+            can_care: fd.get('role') === 'staff' && fd.get('can_care') === 'on',
+            can_manage_farm: fd.get('role') === 'staff' && fd.get('can_manage_farm') === 'on',
             role: fd.get('role'),
           }),
         });
@@ -728,6 +744,59 @@ async function renderAdminUsersTab(container) {
   });
 
   refresh();
+}
+
+function openStaffAccessModal(user, onSaved) {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  const archivedFarmOption = user.farm_id && !state.farms.some((farm) => Number(farm.id) === Number(user.farm_id))
+    ? `<option value="${safeText(user.farm_id)}" selected>Trại hiện tại đã lưu trữ (#${safeText(user.farm_id)})</option>`
+    : '';
+  backdrop.innerHTML = `
+    <div class="modal" style="width:440px">
+      <h3>Trại và quyền: ${safeText(user.full_name || user.username)}</h3>
+      <form id="staffAccessForm">
+        <label>Trại phụ trách</label>
+        <select name="farm_id"><option value="">Chưa gán trại</option>${archivedFarmOption}${farmOptions(user.farm_id)}</select>
+        <div class="staff-permissions">
+          <label><input type="checkbox" name="can_care" ${user.can_care ? 'checked' : ''} /> Quyền xem, ghi và xuất nhật ký chăm sóc</label>
+          <label><input type="checkbox" name="can_manage_farm" ${user.can_manage_farm ? 'checked' : ''} /> Quản lý thông tin trại được gán và heo nái</label>
+        </div>
+        <p class="hint">Đổi trại hoặc quyền sẽ đăng xuất tài khoản này. Dữ liệu cũ và nhật ký vẫn được giữ nguyên.</p>
+        <p class="msg" id="staffAccessMsg"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn-sm" id="cancelStaffAccess">Huỷ</button>
+          <button type="submit" class="btn-sm primary">Lưu</button>
+        </div>
+      </form>
+    </div>`;
+  document.body.appendChild(backdrop);
+  backdrop.querySelector('#cancelStaffAccess').addEventListener('click', () => backdrop.remove());
+  backdrop.querySelector('#staffAccessForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const nextFarmId = form.elements.farm_id.value || null;
+    if (String(nextFarmId || '') !== String(user.farm_id || '') &&
+        !confirm('Chuyển tài khoản sang trại đã chọn? Quyền truy cập dữ liệu sẽ đổi ngay và tài khoản phải đăng nhập lại.')) return;
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      await api(`/users/${user.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          farm_id: nextFarmId,
+          can_care: data.get('can_care') === 'on',
+          can_manage_farm: data.get('can_manage_farm') === 'on',
+        }),
+      });
+      backdrop.remove();
+      await onSaved();
+    } catch (error) {
+      backdrop.querySelector('#staffAccessMsg').textContent = error.message;
+      button.disabled = false;
+    }
+  });
 }
 
 async function renderAdminFarmsTab(container) {
@@ -869,10 +938,13 @@ async function renderAdminDeletionsTab(container) {
 }
 
 function renderStaffDashboard() {
+  const canManageFarm = state.user.can_manage_farm === true;
+  const canCare = state.user.can_care === true;
   $app.innerHTML = `
     <nav class="tabs-main staff-tabs">
       <button class="active" data-staff-tab="sows">Số liệu heo nái</button>
       <button data-staff-tab="vaccinations">Theo dõi tiêm chủng</button>
+      ${canManageFarm ? '<button data-staff-tab="farm">Quản lý trại</button>' : ''}
     </nav>
     <div id="staffTabContent"></div>`;
   const content = $app.querySelector('#staffTabContent');
@@ -880,11 +952,51 @@ function renderStaffDashboard() {
   function show(tab) {
     stopCareTimer();
     buttons.forEach((button) => button.classList.toggle('active', button.dataset.staffTab === tab));
-    if (tab === 'sows') renderSowSection(content, { canEdit: true });
-    if (tab === 'vaccinations') renderVaccinationDashboard(content);
+    if (tab === 'sows') renderSowSection(content, { canEdit: canManageFarm, canCare });
+    if (tab === 'vaccinations') renderVaccinationDashboard(content, { canManage: canManageFarm });
+    if (tab === 'farm' && canManageFarm) renderStaffFarmManagementTab(content);
   }
   buttons.forEach((button) => button.addEventListener('click', () => show(button.dataset.staffTab)));
   show('sows');
+}
+
+async function renderStaffFarmManagementTab(container) {
+  await loadFarms();
+  const farm = state.farms.find((item) => Number(item.id) === Number(state.user.farm_id));
+  if (!farm) {
+    container.innerHTML = '<div class="card">Tài khoản chưa được gán trại đang hoạt động.</div>';
+    return;
+  }
+  container.innerHTML = `
+    <div class="card">
+      <h3>Quản lý thông tin trại</h3>
+      <p class="hint">Chỉ có thể cập nhật trại đã được quản trị viên gán cho tài khoản.</p>
+      <form id="staffFarmForm" class="form-grid">
+        <label>Tên trại<input name="name" required maxlength="120" value="${safeText(farm.name)}"></label>
+        <label>Địa chỉ<input name="address" maxlength="250" value="${safeText(farm.address || '')}"></label>
+        <button class="btn-sm primary" type="submit">Lưu thông tin trại</button>
+        <p class="msg" id="staffFarmMsg"></p>
+      </form>
+    </div>`;
+  container.querySelector('#staffFarmForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      await api(`/farms/${farm.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: data.get('name'), address: data.get('address') }),
+      });
+      container.querySelector('#staffFarmMsg').textContent = 'Đã cập nhật thông tin trại.';
+      await loadFarms();
+    } catch (error) {
+      container.querySelector('#staffFarmMsg').textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 
 function vaccinationDateLabel(value) {
@@ -905,7 +1017,7 @@ function vaccinationStatus(event) {
   return { label: 'Sắp đến', className: 'approved' };
 }
 
-async function renderVaccinationDashboard(container) {
+async function renderVaccinationDashboard(container, { canManage = state.user.role === 'admin' || state.user.can_manage_farm === true } = {}) {
   if (container._vaccinationTimer) clearInterval(container._vaccinationTimer);
   const farmId = state.user.farm_id;
   if (!farmId) {
@@ -922,7 +1034,7 @@ async function renderVaccinationDashboard(container) {
       <div class="stat-card"><div class="stat-label">Mũi đến lịch hôm nay</div><div class="stat-value" id="vaccTodayCount">0</div></div>
       <div class="stat-card"><div class="stat-label">Mũi quá hạn</div><div class="stat-value danger-value" id="vaccOverdueCount">0</div></div>
     </div>
-    <div class="card vaccination-entry-card">
+    ${canManage ? `<div class="card vaccination-entry-card">
       <div class="toolbar"><h3 style="margin:0">Nhập heo hậu bị mới</h3><span class="hint">Ngày nhập là mốc ngày 0</span></div>
       <form id="vaccAnimalForm" class="vacc-form-grid">
         <label>Mã số nái<input name="ma_so_nai" required maxlength="40" placeholder="VD: H001" /></label>
@@ -933,7 +1045,7 @@ async function renderVaccinationDashboard(container) {
         <button class="btn-sm primary" type="submit">Tạo hồ sơ &amp; lịch heo hậu bị</button>
         <p class="msg" id="vaccFormMsg"></p>
       </form>
-    </div>
+    </div>` : ''}
     <div class="card">
       <div class="toolbar"><h3 style="margin:0">Lịch tiêm và cảnh báo</h3><div><button class="btn-sm export-btn" id="btnExportVaccinations">Xuất Excel</button><span id="vaccLastRefresh" class="hint"></span></div></div>
       <div class="table-wrap"><table class="vaccination-table">
@@ -966,7 +1078,7 @@ async function renderVaccinationDashboard(container) {
         if (!event) return '<td class="vacc-empty">-</td>';
         const status = vaccinationStatus(event);
         return `<td class="vacc-cell ${status.className}" title="${safeText(`${item.name} - dự kiến ${vaccinationDateLabel(event.scheduled_date)}`)}">
-          <label class="vacc-check"><input type="checkbox" data-vaccination-toggle="${event.id}" ${event.administered_at ? 'checked' : ''}><span>${event.administered_at ? 'Đã tiêm · bấm để sửa' : status.label}</span></label>
+          ${canManage ? `<label class="vacc-check"><input type="checkbox" data-vaccination-toggle="${event.id}" ${event.administered_at ? 'checked' : ''}><span>${event.administered_at ? 'Đã tiêm · bấm để sửa' : status.label}</span></label>` : `<span>${event.administered_at ? 'Đã tiêm' : status.label}</span>`}
           <small>${safeText(vaccinationDateLabel(event.scheduled_date))}</small>
         </td>`;
       }).join('');
@@ -1005,7 +1117,7 @@ async function renderVaccinationDashboard(container) {
   ];
 
   const vaccinationForm = container.querySelector('#vaccAnimalForm');
-  if (!vaccinationForm) throw new Error('Không tìm thấy biểu mẫu nhập heo hậu bị');
+  if (canManage && !vaccinationForm) throw new Error('Không tìm thấy biểu mẫu nhập heo hậu bị');
   container.querySelector('#btnExportVaccinations').addEventListener('click', async () => {
     try {
       const response = await fetch(`/api/vaccinations/export?farm_id=${farmId}`, { headers: { Authorization: `Bearer ${state.token}` } });
@@ -1021,7 +1133,7 @@ async function renderVaccinationDashboard(container) {
       alert(error.message);
     }
   });
-  vaccinationForm.addEventListener('submit', async (event) => {
+  if (vaccinationForm) vaccinationForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = new FormData(vaccinationForm);
     const message = container.querySelector('#vaccFormMsg');

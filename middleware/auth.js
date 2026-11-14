@@ -21,7 +21,9 @@ async function authRequired(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Chưa đăng nhập' });
   try {
     const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
-    const user = await db.prepare('SELECT id, username, full_name, role, status, farm_id, token_version FROM users WHERE id = ?').get(payload.id);
+    const user = await db.prepare(
+      'SELECT id, username, full_name, role, status, farm_id, can_care, can_manage_farm, token_version FROM users WHERE id = ?'
+    ).get(payload.id);
     if (!user || user.status !== 'approved') {
       return res.status(401).json({ error: 'Tài khoản không còn hoạt động' });
     }
@@ -46,4 +48,13 @@ function requireRole(...roles) {
   };
 }
 
-module.exports = { authRequired, requireRole, JWT_SECRET };
+function requireStaffPermission(permission) {
+  return (req, res, next) => {
+    if (req.user?.role === 'staff' && req.user[permission] !== true) {
+      return res.status(403).json({ error: 'Tài khoản chưa được cấp quyền thực hiện chức năng này' });
+    }
+    next();
+  };
+}
+
+module.exports = { authRequired, requireRole, requireStaffPermission, JWT_SECRET };

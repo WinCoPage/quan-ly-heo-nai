@@ -226,6 +226,9 @@ table th { background: #eef4ee; position: sticky; top: 0; }
   max-height: 90vh; overflow-y: auto;
 }
 .modal h3 { margin-top: 0; }
+.staff-permissions { display: grid; gap: 8px; margin: 12px 0; }
+.staff-permissions label { display: flex; align-items: center; gap: 8px; }
+.staff-permissions input[type="checkbox"] { width: auto; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
 .form-grid label { font-size: 0.85rem; }
 .form-grid input, .form-grid select {

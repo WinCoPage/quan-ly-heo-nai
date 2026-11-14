@@ -1,7 +1,7 @@
 const express = require('express');
 const ExcelJS = require('exceljs');
 const db = require('../db');
-const { authRequired, requireRole } = require('../middleware/auth');
+const { authRequired, requireRole, requireStaffPermission } = require('../middleware/auth');
 const { recordAudit } = require('../utils/audit');
 const { positiveId, optionalText } = require('../utils/validation');
 const transactional = require('../middleware/transaction');
@@ -171,7 +171,7 @@ router.get('/export', asyncHandler(async (req, res) => {
   res.send(buffer);
 }));
 
-router.post('/animals', requireRole('admin', 'staff'), transactional(async (req, res) => {
+router.post('/animals', requireRole('admin', 'staff'), requireStaffPermission('can_manage_farm'), transactional(async (req, res) => {
   const { farm_id, ma_so_nai, dong_nai, weight_kg, source, arrival_date } = req.body || {};
   const farmId = req.user.role === 'staff' ? req.user.farm_id : positiveId(farm_id, 'Trại');
   if (!farmId) return res.status(400).json({ error: 'Tài khoản chưa được gán trại' });
@@ -191,7 +191,7 @@ router.post('/animals', requireRole('admin', 'staff'), transactional(async (req,
   res.status(201).json(animal);
 }));
 
-router.patch('/animals/:id', requireRole('admin', 'staff'), transactional(async (req, res) => {
+router.patch('/animals/:id', requireRole('admin', 'staff'), requireStaffPermission('can_manage_farm'), transactional(async (req, res) => {
   const id = positiveId(req.params.id, 'Heo hậu bị');
   const animal = await db.prepare('SELECT * FROM breeding_animals WHERE id = ?').get(id);
   if (!animal) return res.status(404).json({ error: 'Không tìm thấy heo hậu bị' });
@@ -199,7 +199,7 @@ router.patch('/animals/:id', requireRole('admin', 'staff'), transactional(async 
   return res.status(400).json({ error: 'Ngày phối được đồng bộ từ Số liệu heo nái và kết quả đậu thai Log kỳ 1, 2 hoặc 3.' });
 }));
 
-router.post('/events/:id/administer', requireRole('admin', 'staff'), transactional(async (req, res) => {
+router.post('/events/:id/administer', requireRole('admin', 'staff'), requireStaffPermission('can_manage_farm'), transactional(async (req, res) => {
   const id = positiveId(req.params.id, 'Mũi tiêm');
   const event = await db.prepare('SELECT ve.*, ba.ma_so_nai FROM vaccination_events ve JOIN breeding_animals ba ON ba.id = ve.animal_id WHERE ve.id = ?').get(id);
   if (!event) return res.status(404).json({ error: 'Không tìm thấy lịch tiêm' });
@@ -212,7 +212,7 @@ router.post('/events/:id/administer', requireRole('admin', 'staff'), transaction
   res.json(updated);
 }));
 
-router.post('/events/:id/revert', requireRole('admin', 'staff'), transactional(async (req, res) => {
+router.post('/events/:id/revert', requireRole('admin', 'staff'), requireStaffPermission('can_manage_farm'), transactional(async (req, res) => {
   const id = positiveId(req.params.id, 'Mũi tiêm');
   const event = await db.prepare('SELECT * FROM vaccination_events WHERE id = ?').get(id);
   if (!event) return res.status(404).json({ error: 'Không tìm thấy lịch tiêm' });

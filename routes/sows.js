@@ -1,7 +1,7 @@
 const transactional = require('../middleware/transaction');
 const express = require('express');
 const db = require('../db');
-const { authRequired, requireRole } = require('../middleware/auth');
+const { authRequired, requireRole, requireStaffPermission } = require('../middleware/auth');
 const { recordAudit } = require('../utils/audit');
 const { validateSow, positiveId } = require('../utils/validation');
 const asyncHandler = require('../utils/asyncHandler');
@@ -72,7 +72,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 // Nhật ký chăm sóc hàng ngày của một heo nái (theo thời gian thực)
-router.get('/:id/logs', asyncHandler(async (req, res) => {
+router.get('/:id/logs', requireStaffPermission('can_care'), asyncHandler(async (req, res) => {
   const sow = await db.prepare('SELECT * FROM sows WHERE id = ?').get(req.params.id);
   if (!sow) return res.status(404).json({ error: 'Không tìm thấy heo nái' });
   const farm = await db.prepare('SELECT status FROM farms WHERE id = ?').get(sow.farm_id);
@@ -92,7 +92,7 @@ router.get('/:id/logs', asyncHandler(async (req, res) => {
   res.json(logs);
 }));
 
-router.post('/:id/logs', requireRole('admin', 'staff'), transactional(async (req, res) => {
+router.post('/:id/logs', requireRole('admin', 'staff'), requireStaffPermission('can_care'), transactional(async (req, res) => {
   const sow = await db.prepare('SELECT * FROM sows WHERE id = ?').get(req.params.id);
   if (!sow) return res.status(404).json({ error: 'Không tìm thấy heo nái' });
   const farm = await db.prepare('SELECT status FROM farms WHERE id = ?').get(sow.farm_id);
@@ -124,7 +124,7 @@ router.post('/:id/logs', requireRole('admin', 'staff'), transactional(async (req
 }));
 
 // Chỉ admin và nhân viên chăm sóc mới được nhập/sửa/xoá số liệu
-router.post('/', requireRole('admin', 'staff'), transactional(async (req, res) => {
+router.post('/', requireRole('admin', 'staff'), requireStaffPermission('can_manage_farm'), transactional(async (req, res) => {
   const farmId = req.user.role === 'admin' ? req.body.farm_id : req.user.farm_id;
   if (!Number.isInteger(Number(farmId)) || Number(farmId) <= 0) return res.status(400).json({ error: 'farm_id không hợp lệ' });
   if (typeof req.body.ma_so_nai !== 'string' || !req.body.ma_so_nai.trim() || req.body.ma_so_nai.length > 40) {
@@ -156,7 +156,7 @@ router.post('/', requireRole('admin', 'staff'), transactional(async (req, res) =
   res.status(201).json({ id: info.lastInsertRowid });
 }));
 
-router.put('/:id', requireRole('admin', 'staff'), transactional(async (req, res) => {
+router.put('/:id', requireRole('admin', 'staff'), requireStaffPermission('can_manage_farm'), transactional(async (req, res) => {
   const sow = await db.prepare('SELECT * FROM sows WHERE id = ?').get(req.params.id);
   if (!sow) return res.status(404).json({ error: 'Không tìm thấy heo nái' });
   if (req.user.role !== 'admin' && sow.farm_id !== req.user.farm_id) {
@@ -177,7 +177,7 @@ router.put('/:id', requireRole('admin', 'staff'), transactional(async (req, res)
   res.json({ message: 'Cập nhật thành công' });
 }));
 
-router.delete('/:id', requireRole('admin', 'staff'), transactional(async (req, res) => {
+router.delete('/:id', requireRole('admin', 'staff'), requireStaffPermission('can_manage_farm'), transactional(async (req, res) => {
   const sow = await db.prepare('SELECT * FROM sows WHERE id = ?').get(req.params.id);
   if (!sow) return res.status(404).json({ error: 'Không tìm thấy heo nái' });
   if (req.user.role !== 'admin' && sow.farm_id !== req.user.farm_id) {
