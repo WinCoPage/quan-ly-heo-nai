@@ -69,7 +69,7 @@ async function ownerAccessible(req, ownerId) {
   return owner;
 }
 
-async function requireBatch(req, batchId, { activeFarm = true, lock = false } = {}) {
+async function requireBatch(req, batchId, { activeFarm = true, lock = false, allowArchived = false } = {}) {
   const suffix = lock ? ' FOR UPDATE OF b' : '';
   const batch = await db.prepare(
     `SELECT b.*, f.status AS farm_status, f.name AS farm_name, f.owner_id,
@@ -81,6 +81,7 @@ async function requireBatch(req, batchId, { activeFarm = true, lock = false } = 
   ).get(positiveId(batchId, 'Lứa'));
   if (!batch) invalid('Không tìm thấy lứa', 404);
   await requireFarm(req, batch.farm_id, { active: activeFarm });
+  if (batch.archived_at && !allowArchived) invalid('Lứa đã lưu trữ, không thể ghi nghiệp vụ mới', 409);
   return batch;
 }
 
@@ -124,13 +125,14 @@ function addBatchFilter(filters, params, column, value) {
   }
 }
 
-async function batchReportRows(req, query = {}, page = null) {
+async function batchReportRows(req, query = {}, page = null, { excludeArchived = false } = {}) {
   const farms = await visibleFarms(req, { activeOnly: false });
   const visibleIds = farms.map((farm) => Number(farm.id));
   if (!visibleIds.length) return { rows: [], total: 0 };
   if (query.farm_id && !visibleIds.includes(positiveId(query.farm_id, 'Trại'))) invalid('Không có quyền truy cập trại này', 403);
   const conditions = [`b.farm_id = ANY($1::int[])`];
   const params = [visibleIds];
+  if (excludeArchived) conditions.push('b.archived_at IS NULL');
   addBatchFilter(conditions, params, 'b.farm_id', query.farm_id ? positiveId(query.farm_id, 'Trại') : undefined);
   addBatchFilter(conditions, params, 'b.status', query.status);
   if (query.status && !['draft', 'active', 'closed'].includes(query.status)) invalid('Trạng thái lứa không hợp lệ');
@@ -261,16 +263,18 @@ router.get('/farms', asyncHandler(async (req, res) => {
 router.get('/owners', asyncHandler(async (req, res) => {
   if (isAdmin(req)) {
     return res.json(await db.prepare(
-      'SELECT id, full_name, phone, address, note, created_at, updated_at FROM farm_owners ORDER BY full_name'
+      `SELECT id, full_name, phone, address, note, status, archived_at, created_at, updated_at
+       FROM farm_owners ${req.query.include_archived === '1' ? '' : "WHERE status = 'active'"} ORDER BY status, full_name`
     ).all());
   }
   if (req.user.role !== 'market_staff') return res.json([]);
   const farms = await visibleFarms(req, { activeOnly: false });
   const ids = farms.map((farm) => Number(farm.owner_id)).filter(Boolean);
   res.json(await db.prepare(
-    `SELECT o.id, o.full_name, o.phone, o.address, o.note, o.created_at, o.updated_at
+    `SELECT o.id, o.full_name, o.phone, o.address, o.note, o.status, o.archived_at, o.created_at, o.updated_at
      FROM farm_owners o
      WHERE (o.id = ANY($1::int[]) OR o.created_by = $2)
+       AND (o.status = 'active' OR o.id = ANY($1::int[]))
        AND NOT EXISTS (
          SELECT 1 FROM farms shared
          WHERE shared.owner_id = o.id AND shared.market_staff_id IS DISTINCT FROM $2
@@ -297,6 +301,7 @@ router.patch('/owners/:id', requireRole(...MUTATORS), transactional(async (req, 
   const id = positiveId(req.params.id, 'Chủ trại');
   const previous = await ownerAccessible(req, id);
   if (!previous) invalid('Không tìm thấy hoặc không có quyền sửa hồ sơ chủ trại', 404);
+  if (previous.status === 'archived') invalid('Không thể sửa hồ sơ chủ trại đã lưu trữ', 409);
   if (!isAdmin(req)) {
     const linked = await db.prepare('SELECT market_staff_id FROM farms WHERE owner_id = ?').all(id);
     if (linked.some((farm) => farm.market_staff_id != null && farm.market_staff_id !== req.user.id)) {
@@ -315,6 +320,32 @@ router.patch('/owners/:id', requireRole(...MUTATORS), transactional(async (req, 
   res.json(updated);
 }));
 
+router.post('/owners/:id/archive', requireRole('admin'), transactional(async (req, res) => {
+  const id = positiveId(req.params.id, 'Chủ trại');
+  const owner = await db.prepare('SELECT * FROM farm_owners WHERE id = ? FOR UPDATE').get(id);
+  if (!owner) invalid('Không tìm thấy hồ sơ chủ trại', 404);
+  if (owner.status === 'archived') invalid('Hồ sơ chủ trại đã được lưu trữ', 409);
+  const updated = await db.prepare(
+    `UPDATE farm_owners SET status = 'archived', archived_at = now_utc_text(), archived_by = ?,
+       updated_by = ?, updated_at = now_utc_text() WHERE id = ? RETURNING *`
+  ).run(req.user.id, req.user.id, id);
+  await recordAudit(db, req.user, 'farm_owner', id, 'archive', owner, updated.rows[0]);
+  res.json(updated.rows[0]);
+}));
+
+router.post('/owners/:id/restore', requireRole('admin'), transactional(async (req, res) => {
+  const id = positiveId(req.params.id, 'Chủ trại');
+  const owner = await db.prepare('SELECT * FROM farm_owners WHERE id = ? FOR UPDATE').get(id);
+  if (!owner) invalid('Không tìm thấy hồ sơ chủ trại', 404);
+  if (owner.status !== 'archived') invalid('Hồ sơ chủ trại đang hoạt động', 409);
+  const updated = await db.prepare(
+    `UPDATE farm_owners SET status = 'active', archived_at = NULL, archived_by = NULL,
+       updated_by = ?, updated_at = now_utc_text() WHERE id = ? RETURNING *`
+  ).run(req.user.id, id);
+  await recordAudit(db, req.user, 'farm_owner', id, 'restore', owner, updated.rows[0]);
+  res.json(updated.rows[0]);
+}));
+
 router.post('/farms', requireRole(...MUTATORS), transactional(async (req, res) => {
   const name = requiredText(req.body.name, 'Tên trại', 120);
   const address = optionalText(req.body.address, 'Địa chỉ trại', 500);
@@ -322,6 +353,9 @@ router.post('/farms', requireRole(...MUTATORS), transactional(async (req, res) =
   if (req.body.owner_id) {
     ownerId = positiveId(req.body.owner_id, 'Chủ trại');
     if (!await ownerAccessible(req, ownerId)) invalid('Không có quyền sử dụng hồ sơ chủ trại này', 403);
+    if ((await db.prepare("SELECT status FROM farm_owners WHERE id = ?").get(ownerId))?.status !== 'active') {
+      invalid('Không thể gán hồ sơ chủ trại đã lưu trữ', 409);
+    }
   }
   let marketStaffId = req.user.role === 'market_staff' ? req.user.id : null;
   if (isAdmin(req) && req.body.market_staff_id != null && req.body.market_staff_id !== '') {
@@ -346,6 +380,10 @@ router.patch('/farms/:id', requireRole(...MUTATORS), transactional(async (req, r
   if (req.body.owner_id !== undefined) {
     ownerId = req.body.owner_id == null || req.body.owner_id === '' ? null : positiveId(req.body.owner_id, 'Chủ trại');
     if (ownerId && !await ownerAccessible(req, ownerId)) invalid('Không có quyền sử dụng hồ sơ chủ trại này', 403);
+    if (ownerId && Number(ownerId) !== Number(previous.owner_id) &&
+        (await db.prepare("SELECT status FROM farm_owners WHERE id = ?").get(ownerId))?.status !== 'active') {
+      invalid('Không thể gán hồ sơ chủ trại đã lưu trữ', 409);
+    }
   }
   let marketStaffId = previous.market_staff_id;
   if (req.body.market_staff_id !== undefined) {
@@ -365,7 +403,8 @@ router.patch('/farms/:id', requireRole(...MUTATORS), transactional(async (req, r
 
 router.get('/farms/:farmId/barns', asyncHandler(async (req, res) => {
   await requireFarm(req, req.params.farmId, { active: false });
-  res.json(await db.prepare('SELECT * FROM barns WHERE farm_id = ? ORDER BY status, code').all(req.params.farmId));
+  const includeArchived = isAdmin(req) && req.query.include_archived === '1';
+  res.json(await db.prepare(`SELECT * FROM barns WHERE farm_id = ? ${includeArchived ? '' : "AND status = 'active'"} ORDER BY status, code`).all(req.params.farmId));
 }));
 
 router.post('/farms/:farmId/barns', requireRole(...MUTATORS), transactional(async (req, res) => {
@@ -393,17 +432,55 @@ router.patch('/barns/:id', requireRole(...MUTATORS), transactional(async (req, r
   const note = req.body.note === undefined ? barn.note : optionalText(req.body.note, 'Ghi chú', 1000);
   const status = req.body.status === undefined ? barn.status : req.body.status;
   if (!['active', 'archived'].includes(status)) invalid('Trạng thái chuồng không hợp lệ');
+  if (status !== barn.status && !isAdmin(req)) invalid('Chỉ admin được lưu trữ hoặc khôi phục chuồng', 403);
+  if (barn.status === 'archived' && status === 'archived') invalid('Không thể sửa chuồng đã lưu trữ; hãy khôi phục trước', 409);
+  const updated = status !== barn.status
+    ? await db.prepare(
+      `UPDATE barns SET code = ?, name = ?, capacity = ?, note = ?, status = ?,
+         archived_at = CASE WHEN ? = 'archived' THEN now_utc_text() ELSE NULL END,
+         archived_by = CASE WHEN ? = 'archived' THEN ? ELSE NULL END,
+         updated_at = now_utc_text() WHERE id = ? RETURNING *`
+    ).run(code, name, capacity, note, status, status, status, req.user.id, id)
+    : await db.prepare(
+      'UPDATE barns SET code = ?, name = ?, capacity = ?, note = ?, updated_at = now_utc_text() WHERE id = ? RETURNING *'
+    ).run(code, name, capacity, note, id);
+  await recordAudit(db, req.user, 'barn', id, status === barn.status ? 'update' : status === 'archived' ? 'archive' : 'restore', barn, updated.rows[0]);
+  res.json(updated.rows[0]);
+}));
+
+router.post('/barns/:id/archive', requireRole('admin'), transactional(async (req, res) => {
+  const id = positiveId(req.params.id, 'Chuồng');
+  const barn = await db.prepare('SELECT * FROM barns WHERE id = ? FOR UPDATE').get(id);
+  if (!barn) invalid('Không tìm thấy chuồng', 404);
+  await requireFarm(req, barn.farm_id, { active: false });
+  if (barn.status === 'archived') invalid('Chuồng đã được lưu trữ', 409);
   const updated = await db.prepare(
-    'UPDATE barns SET code = ?, name = ?, capacity = ?, note = ?, status = ?, updated_at = now_utc_text() WHERE id = ? RETURNING *'
-  ).run(code, name, capacity, note, status, id);
-  await recordAudit(db, req.user, 'barn', id, 'update', barn, updated.rows[0]);
+    `UPDATE barns SET status = 'archived', archived_at = now_utc_text(), archived_by = ?,
+       updated_at = now_utc_text() WHERE id = ? RETURNING *`
+  ).run(req.user.id, id);
+  await recordAudit(db, req.user, 'barn', id, 'archive', barn, updated.rows[0]);
+  res.json(updated.rows[0]);
+}));
+
+router.post('/barns/:id/restore', requireRole('admin'), transactional(async (req, res) => {
+  const id = positiveId(req.params.id, 'Chuồng');
+  const barn = await db.prepare('SELECT * FROM barns WHERE id = ? FOR UPDATE').get(id);
+  if (!barn) invalid('Không tìm thấy chuồng', 404);
+  await requireFarm(req, barn.farm_id, { active: false });
+  if (barn.status !== 'archived') invalid('Chuồng đang hoạt động', 409);
+  const updated = await db.prepare(
+    `UPDATE barns SET status = 'active', archived_at = NULL, archived_by = NULL,
+       updated_at = now_utc_text() WHERE id = ? RETURNING *`
+  ).run(id);
+  await recordAudit(db, req.user, 'barn', id, 'restore', barn, updated.rows[0]);
   res.json(updated.rows[0]);
 }));
 
 router.get('/batches', asyncHandler(async (req, res) => {
   const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 100, 1), 500);
   const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
-  const result = await batchReportRows(req, req.query, { limit, offset });
+  const includeArchived = isAdmin(req) && req.query.include_archived === '1';
+  const result = await batchReportRows(req, req.query, { limit, offset }, { excludeArchived: !includeArchived });
   res.json({ ...result, limit, offset });
 }));
 
@@ -434,19 +511,45 @@ router.post('/batches', requireRole(...MUTATORS), transactional(async (req, res)
 }));
 
 router.get('/batches/:id', asyncHandler(async (req, res) => {
-  const batch = await requireBatch(req, req.params.id, { active: false });
+  const batch = await requireBatch(req, req.params.id, { activeFarm: false, allowArchived: true });
   res.json(await batchDetails(batch));
+}));
+
+router.post('/batches/:id/archive', requireRole('admin'), transactional(async (req, res) => {
+  const id = positiveId(req.params.id, 'Lứa');
+  const batch = await requireBatch(req, id, { activeFarm: false, lock: true, allowArchived: true });
+  if (batch.archived_at) invalid('Lứa đã được lưu trữ', 409);
+  const updated = await db.prepare(
+    `UPDATE fattening_batches SET archived_at = now_utc_text(), archived_by = ?,
+       updated_at = now_utc_text(), version = version + 1 WHERE id = ? RETURNING *`
+  ).run(req.user.id, id);
+  await recordAudit(db, req.user, 'fattening_batch', id, 'archive', batch, updated.rows[0]);
+  res.json(await batchDetails(updated.rows[0]));
+}));
+
+router.post('/batches/:id/restore', requireRole('admin'), transactional(async (req, res) => {
+  const id = positiveId(req.params.id, 'Lứa');
+  const batch = await requireBatch(req, id, { activeFarm: false, lock: true, allowArchived: true });
+  if (!batch.archived_at) invalid('Lứa đang hoạt động', 409);
+  const updated = await db.prepare(
+    `UPDATE fattening_batches SET archived_at = NULL, archived_by = NULL,
+       updated_at = now_utc_text(), version = version + 1 WHERE id = ? RETURNING *`
+  ).run(id);
+  await recordAudit(db, req.user, 'fattening_batch', id, 'restore', batch, updated.rows[0]);
+  res.json(await batchDetails(updated.rows[0]));
 }));
 
 router.patch('/batches/:id', requireRole(...MUTATORS), transactional(async (req, res) => {
   const id = positiveId(req.params.id, 'Lứa');
-  const batch = await requireBatch(req, id);
+  const batch = await requireBatch(req, id, { lock: true });
   const current = await assertVersion('fattening_batches', id, req.body.expected_version, 'Lứa', true);
   if (current.status !== 'draft') invalid('Chỉ được sửa thông tin lứa khi còn ở trạng thái nháp', 409);
   const barnId = req.body.barn_id === undefined ? current.barn_id : req.body.barn_id ? positiveId(req.body.barn_id, 'Chuồng') : null;
   if (barnId) {
-    const barn = await db.prepare("SELECT id FROM barns WHERE id = ? AND farm_id = ? AND status = 'active'").get(barnId, current.farm_id);
-    if (!barn) invalid('Chuồng không tồn tại hoặc không thuộc trại này');
+    const barn = await db.prepare('SELECT id, status FROM barns WHERE id = ? AND farm_id = ?').get(barnId, current.farm_id);
+    if (!barn || (barn.status !== 'active' && Number(barnId) !== Number(current.barn_id))) {
+      invalid('Chuồng không tồn tại, đã lưu trữ hoặc không thuộc trại này');
+    }
   }
   const fields = {
     batch_code: req.body.batch_code === undefined ? current.batch_code : requiredText(req.body.batch_code, 'Mã lứa', 80),
@@ -705,8 +808,8 @@ router.get('/report/export', asyncHandler(async (req, res) => {
   setExcelColumns(salesSheet, [['Mã lứa', 'batch_code', 18], ['Ngày bán', 'sale_date', 14, 'date'], ['Số con', 'pig_count', 12, 'number'], ['Tổng kg bán', 'total_weight_kg', 16, 'number'], ['Ghi chú', 'note', 30], ['Trạng thái', 'status', 14], ['Lý do hủy', 'cancellation_reason', 30]]);
   const feedSheet = workbook.addWorksheet('Chi tiet cam');
   setExcelColumns(feedSheet, [['Mã lứa', 'batch_code', 18], ['Từ ngày', 'from_date', 14, 'date'], ['Đến ngày', 'to_date', 14, 'date'], ['Số bao', 'bags', 12, 'number'], ['Kg/bao', 'bag_weight_kg', 12, 'number'], ['Thương hiệu', 'brand', 20], ['Ghi chú', 'note', 30], ['Trạng thái', 'status', 14], ['Lý do hủy', 'cancellation_reason', 30]]);
-  const deathsSheet = workbook.addWorksheet('Ghi nhan chet');
-  setExcelColumns(deathsSheet, [['Mã lứa', 'batch_code', 18], ['Ngày', 'death_date', 14, 'date'], ['Số con', 'pig_count', 12, 'number'], ['Nguyên nhân/Ghi chú', 'note', 34], ['Trạng thái', 'status', 14], ['Lý do hủy', 'cancellation_reason', 30]]);
+  const deathsSheet = workbook.addWorksheet('Heo benh chet');
+  setExcelColumns(deathsSheet, [['Mã lứa', 'batch_code', 18], ['Ngày', 'death_date', 14, 'date'], ['Số heo chết', 'pig_count', 12, 'number'], ['Nguyên nhân/Ghi chú', 'note', 34], ['Trạng thái', 'status', 14], ['Lý do hủy', 'cancellation_reason', 30]]);
   const asExcelDate = (value) => {
     const date = dateOnly(value);
     return date ? new Date(`${date}T00:00:00.000Z`) : '';

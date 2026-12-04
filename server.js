@@ -67,9 +67,11 @@ app.get('*', (req, res) => {
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
-  const status = error.status === 413 ? 413 : error.status === 400 || error.type === 'entity.parse.failed' ? 400 : error.code === '23505' ? 409 : 500;
+  const status = error.type === 'entity.parse.failed' ? 400
+    : [400, 403, 404, 409, 413].includes(error.status) ? error.status
+    : error.code === '23505' ? 409 : 500;
   if (status === 500) console.error('Lỗi xử lý yêu cầu:', error.code || error.name);
-  res.status(status).json({ error: status === 500 ? 'Có lỗi hệ thống. Vui lòng thử lại.' : status === 413 ? 'Dữ liệu quá lớn' : status === 409 ? 'Mã bị trùng với dữ liệu hiện có.' : error.type === 'entity.parse.failed' ? 'JSON không hợp lệ' : error.message });
+  res.status(status).json({ error: status === 500 ? 'Có lỗi hệ thống. Vui lòng thử lại.' : status === 413 ? 'Dữ liệu quá lớn' : error.type === 'entity.parse.failed' ? 'JSON không hợp lệ' : error.code === '23505' ? 'Mã bị trùng với dữ liệu hiện có.' : error.message });
 });
 
 if (require.main === module) {

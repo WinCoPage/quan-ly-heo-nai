@@ -145,11 +145,18 @@ CREATE TABLE IF NOT EXISTS farm_owners (
   phone TEXT,
   address TEXT,
   note TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+  archived_at TEXT,
+  archived_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT now_utc_text(),
   updated_at TEXT NOT NULL DEFAULT now_utc_text()
 );
+
+ALTER TABLE farm_owners ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE farm_owners ADD COLUMN IF NOT EXISTS archived_at TEXT;
+ALTER TABLE farm_owners ADD COLUMN IF NOT EXISTS archived_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
 
 ALTER TABLE farms ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES farm_owners(id) ON DELETE SET NULL;
 ALTER TABLE farms ADD COLUMN IF NOT EXISTS market_staff_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
@@ -162,6 +169,8 @@ CREATE TABLE IF NOT EXISTS barns (
   capacity INTEGER CHECK (capacity IS NULL OR capacity > 0),
   note TEXT,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+  archived_at TEXT,
+  archived_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT now_utc_text(),
   updated_at TEXT NOT NULL DEFAULT now_utc_text(),
@@ -189,6 +198,8 @@ CREATE TABLE IF NOT EXISTS fattening_batches (
   closed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   closed_at TEXT,
   closed_note TEXT,
+  archived_at TEXT,
+  archived_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   UNIQUE (farm_id, batch_code)
 );
 
@@ -265,6 +276,10 @@ CREATE TABLE IF NOT EXISTS farm_feature_permissions (
 
 ALTER TABLE fattening_batches ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE fattening_batches ADD COLUMN IF NOT EXISTS closed_note TEXT;
+ALTER TABLE fattening_batches ADD COLUMN IF NOT EXISTS archived_at TEXT;
+ALTER TABLE fattening_batches ADD COLUMN IF NOT EXISTS archived_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE barns ADD COLUMN IF NOT EXISTS archived_at TEXT;
+ALTER TABLE barns ADD COLUMN IF NOT EXISTS archived_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE fattening_sales ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE fattening_feed_records ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE fattening_mortalities ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;

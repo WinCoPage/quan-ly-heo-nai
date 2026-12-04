@@ -71,3 +71,14 @@ Trước khi cập nhật Render: sao lưu và kiểm tra khả năng khôi ph�
 - Tài khoản nhân viên hiện hữu giữ nguyên hành vi qua mặc định quyền bật khi migration thêm cột; tài khoản mới có thể cấu hình ngay lúc tạo.
 - Đã kiểm thử migration từ schema cũ và API cấp quyền/chuyển trại/thu hồi phiên trên PostgreSQL cục bộ riêng; đã thử giao diện quản trị bằng trình duyệt với dữ liệu thử. Không chạy bộ test tích hợp cũ có thể xoá dữ liệu database vận hành.
 - Kiểm thử phân quyền dùng `tests/staff-permissions.test.js` và yêu cầu database PostgreSQL cục bộ riêng đã nạp schema cũ cùng tài khoản `legacy_staff`; test từ chối các địa chỉ database khác.
+
+## Cập nhật lưu trữ hồ sơ Heo gột
+
+Đã bổ sung trong mã nguồn:
+
+- Admin có thể lưu trữ/khôi phục hồ sơ chủ trại, chuồng, trại và lứa; các thao tác lưu trữ không xóa dữ liệu hoặc lịch sử.
+- Hồ sơ chủ trại và lứa có trạng thái lưu trữ riêng; trạng thái nghiệp vụ nháp/đang nuôi/đã đóng của lứa không bị thay đổi. Lưu trữ chuồng dùng trạng thái sẵn có.
+- Lứa đã lưu trữ bị ẩn khỏi danh sách mặc định và không cho ghi nghiệp vụ mới; admin có thể bật hiển thị và khôi phục. Báo cáo tiếp tục bao gồm dữ liệu lưu trữ.
+- API giới hạn lưu trữ/khôi phục cho admin, ghi audit và giữ nguyên khóa liên kết. Chủ trại đã lưu trữ không thể được gán cho trại mới.
+- Đổi nhãn giao diện phần ghi nhận thành “Ghi nhận heo bệnh, chết”. Nghiệp vụ hiện tại vẫn chỉ đếm heo chết và trừ vào số tồn; giao diện đã nêu rõ để không hiểu nhầm là ghi nhận bệnh không chết.
+- Đã kiểm thử API lưu trữ/khôi phục, quyền admin và bảo toàn lịch sử trong `tests/fattening-archive.test.js` với PostgreSQL cục bộ biệt lập; migration từ schema cũ cũng được chạy hai lần để kiểm tra tính idempotent.

@@ -1,0 +1,130 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomBytes } = require('node:crypto');
+
+const testUrl = process.env.FATTENING_ARCHIVE_TEST_DATABASE_URL;
+if (!testUrl) {
+  test('fattening archive actions require an isolated local database', { skip: true }, () => {});
+} else {
+  const parsed = new URL(testUrl);
+  if (parsed.hostname !== '127.0.0.1' || parsed.port !== '55439' ||
+      parsed.pathname !== '/fattening_archive_test' || process.env.ALLOW_FATTENING_ARCHIVE_TEST_DB !== '1') {
+    throw new Error('Fattening archive tests require the explicitly authorized isolated local test database.');
+  }
+  process.env.DATABASE_URL = testUrl;
+  process.env.PGSSL_DISABLE = '1';
+  process.env.JWT_SECRET = `TestOnlyAa19${randomBytes(48).toString('base64url')}`;
+  process.env.NODE_ENV = 'test';
+  const bcrypt = require('bcryptjs');
+  const db = require('../db');
+  const app = require('../server');
+
+  test('admin archive and restore preserve related farm and batch history', async () => {
+    let server;
+    try {
+      await db.ready;
+      const suffix = randomBytes(6).toString('hex');
+      const password = 'ArchiveTestPassword123!';
+      const adminName = `archive_admin_${suffix}`;
+      const staffName = `archive_staff_${suffix}`;
+      const passwordHash = bcrypt.hashSync(password, 4);
+      const adminUser = await db.prepare(
+        "INSERT INTO users (username, password_hash, role, status) VALUES (?, ?, 'admin', 'approved') RETURNING id"
+      ).run(adminName, passwordHash);
+      const staffUser = await db.prepare(
+        "INSERT INTO users (username, password_hash, role, status) VALUES (?, ?, 'market_staff', 'approved') RETURNING id"
+      ).run(staffName, passwordHash);
+      const owner = await db.prepare(
+        "INSERT INTO farm_owners (full_name, created_by) VALUES ('Archive test owner', ?) RETURNING id"
+      ).run(adminUser.lastInsertRowid);
+      const farm = await db.prepare(
+        "INSERT INTO farms (name, owner_id, market_staff_id) VALUES ('Archive test farm', ?, ?) RETURNING id"
+      ).run(owner.lastInsertRowid, staffUser.lastInsertRowid);
+      const barn = await db.prepare(
+        "INSERT INTO barns (farm_id, code, name) VALUES (?, ?, 'Archive test barn') RETURNING id"
+      ).run(farm.lastInsertRowid, `TEST-${suffix}`);
+      const batch = await db.prepare(
+        `INSERT INTO fattening_batches
+           (farm_id, barn_id, batch_code, arrival_date, initial_count, purchase_weight_kg, farm_weight_kg, status)
+         VALUES (?, ?, ?, '2026-01-01', 5, 100, 90, 'active') RETURNING id`
+      ).run(farm.lastInsertRowid, barn.lastInsertRowid, `TEST-${suffix}`);
+      await db.prepare(
+        "INSERT INTO fattening_mortalities (batch_id, death_date, pig_count) VALUES (?, '2026-01-02', 1)"
+      ).run(batch.lastInsertRowid);
+
+      server = app.listen(0, '127.0.0.1');
+      await new Promise((resolve) => server.once('listening', resolve));
+      const base = `http://127.0.0.1:${server.address().port}/api`;
+      async function request(path, method = 'GET', body, token) {
+        const response = await fetch(base + path, {
+          method,
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        const data = (response.headers.get('content-type') || '').includes('application/json')
+          ? await response.json() : null;
+        return { status: response.status, data };
+      }
+      async function login(username) {
+        const result = await request('/auth/login', 'POST', { username, password });
+        assert.equal(result.status, 200, JSON.stringify(result.data));
+        return result.data.token;
+      }
+
+      const adminToken = await login(adminName);
+      const staffToken = await login(staffName);
+      const ownerId = owner.lastInsertRowid;
+      const farmId = farm.lastInsertRowid;
+      const barnId = barn.lastInsertRowid;
+      const batchId = batch.lastInsertRowid;
+
+      for (const [path, token] of [
+        [`/fattening/owners/${ownerId}/archive`, staffToken],
+        [`/fattening/barns/${barnId}/archive`, staffToken],
+        [`/fattening/batches/${batchId}/archive`, staffToken],
+        [`/farms/${farmId}/archive`, staffToken],
+      ]) {
+        assert.equal((await request(path, 'POST', {}, token)).status, 403);
+      }
+
+      assert.equal((await request(`/fattening/owners/${ownerId}/archive`, 'POST', {}, adminToken)).status, 200);
+      assert.equal((await request(`/fattening/barns/${barnId}/archive`, 'POST', {}, adminToken)).status, 200);
+      assert.equal((await request(`/fattening/barns/${barnId}`, 'PATCH', { status: 'active' }, staffToken)).status, 403);
+      const ownerList = await request('/fattening/owners', 'GET', undefined, adminToken);
+      const barnList = await request(`/fattening/farms/${farmId}/barns`, 'GET', undefined, adminToken);
+      assert.equal(ownerList.data.some((row) => row.id === ownerId), false);
+      assert.equal(barnList.data.some((row) => row.id === barnId), false);
+      assert.equal((await request(`/fattening/batches/${batchId}/archive`, 'POST', {}, adminToken)).status, 200);
+      const blocked = await request(`/fattening/batches/${batchId}/mortalities`, 'POST', {
+        death_date: '2026-01-03', pig_count: 1,
+      }, adminToken);
+      assert.equal(blocked.status, 409);
+      assert.match(blocked.data.error, /Lứa đã lưu trữ/);
+      assert.equal((await request(`/farms/${farmId}/archive`, 'POST', {}, adminToken)).status, 200);
+
+      const batchFilter = `batch_code=TEST-${suffix}`;
+      const hidden = await request(`/fattening/batches?limit=100&${batchFilter}`, 'GET', undefined, adminToken);
+      const visible = await request(`/fattening/batches?limit=100&include_archived=1&${batchFilter}`, 'GET', undefined, adminToken);
+      assert.equal(hidden.data.rows.some((row) => row.id === batchId), false);
+      assert.equal(visible.data.rows.some((row) => row.id === batchId), true);
+
+      assert.equal((await request(`/fattening/owners/${ownerId}/restore`, 'POST', {}, adminToken)).status, 200);
+      assert.equal((await request(`/fattening/barns/${barnId}/restore`, 'POST', {}, adminToken)).status, 200);
+      assert.equal((await request(`/fattening/batches/${batchId}/restore`, 'POST', {}, adminToken)).status, 200);
+      assert.equal((await request(`/farms/${farmId}/restore`, 'POST', {}, adminToken)).status, 200);
+
+      const preserved = await db.prepare(
+        `SELECT f.owner_id, b.barn_id, b.archived_at,
+                (SELECT COUNT(*)::int FROM fattening_mortalities m WHERE m.batch_id = b.id) AS mortality_count
+         FROM farms f JOIN fattening_batches b ON b.farm_id = f.id WHERE f.id = ? AND b.id = ?`
+      ).get(farmId, batchId);
+      assert.equal(Number(preserved.owner_id), ownerId);
+      assert.equal(Number(preserved.barn_id), barnId);
+      assert.equal(preserved.archived_at, null);
+      assert.equal(preserved.mortality_count, 1);
+    } finally {
+      if (server) await new Promise((resolve) => server.close(resolve));
+      await db.close();
+    }
+  });
+}
