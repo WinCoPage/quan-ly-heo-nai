@@ -16,6 +16,7 @@ if (!testUrl) {
   process.env.JWT_SECRET = `TestOnlyAa19${randomBytes(48).toString('base64url')}`;
   process.env.NODE_ENV = 'test';
   const bcrypt = require('bcryptjs');
+  const ExcelJS = require('exceljs');
   const db = require('../db');
   const app = require('../server');
 
@@ -122,6 +123,60 @@ if (!testUrl) {
       assert.equal(Number(preserved.barn_id), barnId);
       assert.equal(preserved.archived_at, null);
       assert.equal(preserved.mortality_count, 1);
+
+      const noBarn = await db.prepare(
+        `INSERT INTO fattening_batches
+           (farm_id, batch_code, arrival_date, initial_count, purchase_weight_kg, farm_weight_kg, status)
+         VALUES (?, ?, '2026-01-01', 5, 100, 90, 'active') RETURNING id`
+      ).run(farmId, `NO-BARN-${suffix}`);
+      await db.prepare(
+        "INSERT INTO fattening_sales (batch_id, sale_date, pig_count, total_weight_kg) VALUES (?, '2026-01-03', 1, 25)"
+      ).run(batchId);
+      await db.prepare(
+        "INSERT INTO fattening_feed_records (batch_id, from_date, to_date, bags, bag_weight_kg) VALUES (?, '2026-01-01', '2026-01-03', 1, 25)"
+      ).run(batchId);
+
+      async function assertReport(token, expectedCodes) {
+        const filter = `farm_id=${farmId}`;
+        const report = await request(`/fattening/report?${filter}`, 'GET', undefined, token);
+        assert.equal(report.status, 200, JSON.stringify(report.data));
+        assert.equal(report.data.total, expectedCodes.length);
+        assert.deepEqual(report.data.rows.map((row) => row.batch_code).sort(), [...expectedCodes].sort());
+        const response = await fetch(`${base}/fattening/report/export?${filter}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        assert.equal(response.status, 200);
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()));
+        const sheetCodes = (name, column) => {
+          const sheet = workbook.getWorksheet(name);
+          const codes = [];
+          sheet.eachRow((row, number) => { if (number > 1) codes.push(row.getCell(column).value); });
+          return codes.sort();
+        };
+        assert.deepEqual(sheetCodes('Tong hop lo', 4), [...expectedCodes].sort());
+        const hasLinkedBatch = expectedCodes.includes(`TEST-${suffix}`);
+        for (const sheet of ['Chi tiet ban', 'Chi tiet cam', 'Heo benh chet']) {
+          assert.deepEqual(sheetCodes(sheet, 1), hasLinkedBatch ? [`TEST-${suffix}`] : []);
+        }
+      }
+
+      const linkedCode = `TEST-${suffix}`;
+      const noBarnCode = `NO-BARN-${suffix}`;
+      for (const token of [adminToken, staffToken]) await assertReport(token, [linkedCode, noBarnCode]);
+      assert.equal((await request(`/fattening/batches/${batchId}/archive`, 'POST', {}, adminToken)).status, 200);
+      for (const token of [adminToken, staffToken]) await assertReport(token, [noBarnCode]);
+      assert.equal((await request(`/fattening/batches/${batchId}/restore`, 'POST', {}, adminToken)).status, 200);
+      await assertReport(adminToken, [linkedCode, noBarnCode]);
+      assert.equal((await request(`/fattening/barns/${barnId}/archive`, 'POST', {}, adminToken)).status, 200);
+      await assertReport(adminToken, [noBarnCode]);
+      assert.equal((await request(`/fattening/barns/${barnId}/restore`, 'POST', {}, adminToken)).status, 200);
+      await assertReport(adminToken, [linkedCode, noBarnCode]);
+      assert.equal((await request(`/farms/${farmId}/archive`, 'POST', {}, adminToken)).status, 200);
+      await assertReport(adminToken, []);
+      assert.equal((await request(`/farms/${farmId}/restore`, 'POST', {}, adminToken)).status, 200);
+      await assertReport(adminToken, [linkedCode, noBarnCode]);
+      assert.equal((await db.prepare('SELECT COUNT(*)::int AS total FROM fattening_batches WHERE id IN (?, ?)').get(batchId, noBarn.lastInsertRowid)).total, 2);
     } finally {
       if (server) await new Promise((resolve) => server.close(resolve));
       await db.close();

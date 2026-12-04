@@ -125,7 +125,7 @@ function addBatchFilter(filters, params, column, value) {
   }
 }
 
-async function batchReportRows(req, query = {}, page = null, { excludeArchived = false } = {}) {
+async function batchReportRows(req, query = {}, page = null, { excludeArchived = false, activeReportOnly = false } = {}) {
   const farms = await visibleFarms(req, { activeOnly: false });
   const visibleIds = farms.map((farm) => Number(farm.id));
   if (!visibleIds.length) return { rows: [], total: 0 };
@@ -133,6 +133,10 @@ async function batchReportRows(req, query = {}, page = null, { excludeArchived =
   const conditions = [`b.farm_id = ANY($1::int[])`];
   const params = [visibleIds];
   if (excludeArchived) conditions.push('b.archived_at IS NULL');
+  if (activeReportOnly) {
+    conditions.push('b.archived_at IS NULL', "f.status = 'active'",
+      "(b.barn_id IS NULL OR EXISTS (SELECT 1 FROM barns report_barn WHERE report_barn.id = b.barn_id AND report_barn.status = 'active'))");
+  }
   addBatchFilter(conditions, params, 'b.farm_id', query.farm_id ? positiveId(query.farm_id, 'Trại') : undefined);
   addBatchFilter(conditions, params, 'b.status', query.status);
   if (query.status && !['draft', 'active', 'closed'].includes(query.status)) invalid('Trạng thái lứa không hợp lệ');
@@ -757,12 +761,12 @@ router.post('/mortalities/:id/cancel', requireRole(...MUTATORS), transactional(a
 router.get('/report', asyncHandler(async (req, res) => {
   const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 100, 1), 500);
   const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
-  const result = await batchReportRows(req, req.query, { limit, offset });
+  const result = await batchReportRows(req, req.query, { limit, offset }, { activeReportOnly: true });
   res.json({ ...result, limit, offset });
 }));
 
 router.get('/report/export', asyncHandler(async (req, res) => {
-  const { rows } = await batchReportRows(req, req.query);
+  const { rows } = await batchReportRows(req, req.query, null, { activeReportOnly: true });
   const workbook = new ExcelJS.Workbook();
   const summarySheet = workbook.addWorksheet('Tong hop lo');
   setExcelColumns(summarySheet, [

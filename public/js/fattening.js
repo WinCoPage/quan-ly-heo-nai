@@ -505,6 +505,7 @@ async function renderFatteningReport(container, { admin }) {
         <button class="btn-sm" type="button" id="exportFattening">Xuất Excel</button>
       </form>
       <p class="hint">Lứa chưa đóng hiển thị “Chưa chốt”. Lứa đóng nhưng không có dữ liệu cám hợp lệ hiển thị “Chưa đủ dữ liệu”. Chỉ số âm được giữ nguyên.</p>
+      <p class="hint">Báo cáo và Excel ẩn lứa đã lưu trữ hoặc thuộc trại, chuồng đã lưu trữ. Dữ liệu sẽ xuất hiện lại sau khi khôi phục.</p>
     </div><div class="card"><div class="table-wrap"><table><thead><tr>
       <th>Trại / Chủ trại</th><th>Phụ trách</th><th>Mã lứa</th><th>Ngày vào</th><th>Số con vào</th><th>Kg mua</th><th>Kg tại trại</th><th>Hao hụt kg</th><th>Bán đầu/cuối</th><th>Đã bán</th><th>Chết</th><th>Còn</th><th>Tổng kg bán</th><th>Tăng trọng ròng</th><th>Bao cám</th><th>Kg/Bao</th><th>Trạng thái</th>
       </tr></thead><tbody id="reportRows"></tbody></table></div><p id="reportTotal" class="hint"></p>
