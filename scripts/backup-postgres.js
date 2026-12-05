@@ -20,7 +20,7 @@ const RETENTION = Number(process.env.BACKUP_RETENTION) || 14;
 const TABLES = [
   'farm_owners', 'farms', 'users', 'sows', 'sow_care_logs', 'sow_deletions', 'audit_logs',
   'breeding_animals', 'vaccination_events', 'barns', 'fattening_batches', 'fattening_sales',
-  'fattening_feed_records', 'fattening_mortalities', 'fattening_reopen_logs',
+  'fattening_feed_records', 'fattening_mortalities', 'fattening_reopen_logs', 'fattening_ledger_entries',
   { name: 'farm_feature_permissions', orderBy: 'farm_id, user_id, feature' },
 ];
 

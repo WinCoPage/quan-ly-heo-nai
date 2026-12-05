@@ -94,3 +94,12 @@ Trước khi cập nhật Render: sao lưu và kiểm tra khả năng khôi ph�
 
 - Giữ tham chiếu biểu mẫu qua thao tác bất đồng bộ, tránh báo lỗi sau khi chuồng đã được lưu; tạm khóa nút khi đang gửi.
 - Nếu đã lưu nhưng không tải lại được danh sách, giao diện thông báo rõ để tránh thêm trùng. Kiểm thử giao diện bằng `tests/fattening-barn-ui.test.js`.
+
+## Bảng kê thu chi Heo gột
+
+- Bảng kê gắn với lứa; trại và chuồng được xác định theo lứa, không nhập riêng cho từng khoản. Chỉ tính các khoản thu, chi ngoài lề nhập thủ công, không tự cộng bán heo hoặc cám.
+- Nhân viên thị trường phụ trách được thêm, sửa và hủy kèm lý do; admin được xem tất cả trại, kể cả dữ liệu lưu trữ, nhưng không nhập hoặc sửa. Người xem không được truy cập bảng kê.
+- Có thể ghi cho lứa đã đóng nếu lứa và trại chưa lưu trữ. Các khoản đã hủy không tính tổng, nhưng vẫn xem được trong lịch sử hủy; thao tác tạo, sửa và hủy được ghi vào lịch sử thay đổi dành cho admin.
+- Xóa vĩnh viễn lứa cũng xóa các khoản thu chi của lứa; audit và bản sao lưu được giữ. Bản sao lưu JSON bao gồm bảng thu chi.
+- Schema được tạo tự động khi ứng dụng khởi động; cần sao lưu database trước khi triển khai.
+- Kiểm thử API và giao diện liên quan trên PostgreSQL cục bộ biệt lập: 18 kiểm tra đạt, bao gồm quyền, dữ liệu, lịch sử, xóa lứa và phục hồi khi lỗi audit. Migration được chạy hai lần để kiểm tra tính idempotent.

@@ -24,6 +24,7 @@ async function renderFatteningDashboard(container, { role }) {
   const tabs = [
     ...(manager ? [{ id: 'farms', label: 'Trại, chủ trại, chuồng' }] : []),
     { id: 'batches', label: 'Danh sách lứa' },
+    ...(manager ? [{ id: 'ledger', label: 'Bảng Kê Thu Chi' }] : []),
     { id: 'report', label: 'Báo cáo & Excel' },
     ...(admin ? [{ id: 'permissions', label: 'Quyền người xem' }] : []),
   ];
@@ -37,6 +38,7 @@ async function renderFatteningDashboard(container, { role }) {
     try {
       if (tab === 'farms') await renderFatteningFarms(content, { role, admin });
       if (tab === 'batches') await renderFatteningBatches(content, { role, manager });
+      if (tab === 'ledger') await renderFatteningLedger(content, { role });
       if (tab === 'report') await renderFatteningReport(content, { admin });
       if (tab === 'permissions') await renderFatteningPermissions(content);
     } catch (error) {
@@ -45,6 +47,150 @@ async function renderFatteningDashboard(container, { role }) {
   }
   buttons.forEach((button) => button.addEventListener('click', () => show(button.dataset.fatteningTab)));
   if (tabs.length) await show(tabs[0].id);
+}
+
+async function renderFatteningLedger(container, { role }) {
+  const admin = role === 'admin';
+  const farms = await api(`/fattening/farms${admin ? '?include_archived=1' : ''}`);
+  container.innerHTML = `
+    <div class="card"><h3>Bảng Kê Thu Chi</h3>
+      <p class="hint">Chỉ ghi khoản thu chi ngoài lề nhập thủ công; không tự cộng đợt bán hoặc lượng cám.</p>
+      <div class="form-grid">
+        <label>Trại<select id="ledgerFarm"><option value="">Chọn trại</option>${farms.map((farm) => `<option value="${farm.id}">${safeText(farm.name)}${farm.status !== 'active' ? ' (đã lưu trữ)' : ''}</option>`).join('')}</select></label>
+        <label>Lứa / Chuồng<select id="ledgerBatch"><option value="">Chọn trại trước</option></select></label>
+      </div>
+      <p class="hint" id="ledgerBatchInfo">Chọn trại và lứa để xem bảng kê.</p>
+    </div><div id="ledgerContent"></div>`;
+  const farmSelect = container.querySelector('#ledgerFarm');
+  const batchSelect = container.querySelector('#ledgerBatch');
+  const info = container.querySelector('#ledgerBatchInfo');
+  const content = container.querySelector('#ledgerContent');
+  let batches = [];
+  let editId = null;
+  let entries = [];
+  let batchRequest = 0;
+  const barnLabel = (batch) => batch.barn_name
+    ? `${batch.barn_code} — ${batch.barn_name}${batch.barn_status === 'archived' ? ' (đã lưu trữ)' : ''}`
+    : 'Chưa gán chuồng';
+
+  async function loadBatches() {
+    const request = ++batchRequest;
+    batches = [];
+    editId = null;
+    content.innerHTML = '';
+    info.textContent = 'Chọn trại và lứa để xem bảng kê.';
+    batchSelect.innerHTML = '<option value="">Chọn lứa</option>';
+    if (!farmSelect.value) return;
+    const selectedFarm = farmSelect.value;
+    const loaded = [];
+    let offset = 0;
+    do {
+      const result = await api(`/fattening/batches?farm_id=${encodeURIComponent(selectedFarm)}&limit=500&offset=${offset}${admin ? '&include_archived=1' : ''}`);
+      if (request !== batchRequest) return;
+      loaded.push(...result.rows);
+      offset += result.rows.length;
+      if (offset >= result.total) break;
+      if (!result.rows.length) throw new Error('Không tải đủ danh sách lứa. Vui lòng chọn lại trại.');
+    } while (true);
+    batches = loaded;
+    batchSelect.innerHTML = `<option value="">Chọn lứa</option>${batches.map((batch) => `<option value="${batch.id}">${safeText(batch.batch_code)} · ${safeText(barnLabel(batch))}${batch.archived_at ? ' (đã lưu trữ)' : ''}</option>`).join('')}`;
+    if (!batches.length) info.textContent = 'Trại này chưa có lứa trong phạm vi được xem.';
+  }
+
+  async function loadLedger() {
+    editId = null;
+    content.innerHTML = '';
+    const batch = batches.find((item) => Number(item.id) === Number(batchSelect.value));
+    const farm = farms.find((item) => Number(item.id) === Number(farmSelect.value));
+    if (!batch || !farm) {
+      info.textContent = 'Chọn trại và lứa để xem bảng kê.';
+      return;
+    }
+    const selectedId = String(batch.id);
+    const result = await api(`/fattening/batches/${batch.id}/ledger`);
+    if (batchSelect.value !== selectedId || Number(farmSelect.value) !== Number(farm.id)) return;
+    entries = result.rows;
+    const writable = !admin && farm.status === 'active' && !batch.archived_at;
+    info.textContent = `Trại: ${farm.name} · Chuồng: ${barnLabel(batch)} · Lứa: ${batch.batch_code} (${fatteningStatus(batch.status)})${batch.archived_at ? ' · Đã lưu trữ' : ''}`;
+    const active = entries.filter((entry) => entry.status === 'active');
+    const cancelled = entries.filter((entry) => entry.status === 'cancelled');
+    const rows = (items, allowEdit) => items.map((entry) => `<tr>
+      <td>${safeText(fatteningDate(entry.entry_date))}</td><td>${entry.type === 'income' ? 'Thu' : 'Chi'}</td>
+      <td>${safeText(fatteningNumber(entry.amount))} đ</td><td>${safeText(entry.description)}</td>
+      <td>${safeText(entry.creator_name || entry.creator_username || '—')}</td>
+      <td>${entry.status === 'cancelled' ? `Đã hủy: ${safeText(entry.cancellation_reason || '')}` : allowEdit ? `<button class="btn-sm" data-edit-ledger="${entry.id}">Sửa</button> <button class="btn-sm danger" data-cancel-ledger="${entry.id}">Hủy</button>` : ''}</td></tr>`).join('');
+    const table = (items, allowEdit) => `<div class="table-wrap"><table><thead><tr><th>Ngày</th><th>Loại</th><th>Số tiền</th><th>Nội dung</th><th>Người ghi</th><th></th></tr></thead><tbody>${rows(items, allowEdit)}</tbody></table></div>`;
+    content.innerHTML = `
+      <div class="card"><div class="stats-grid">
+        <div class="stat-card"><div class="stat-label">Tổng thu</div><div class="stat-value">${safeText(fatteningNumber(result.total_income))} đ</div></div>
+        <div class="stat-card"><div class="stat-label">Tổng chi</div><div class="stat-value">${safeText(fatteningNumber(result.total_expense))} đ</div></div>
+        <div class="stat-card"><div class="stat-label">Thu − chi</div><div class="stat-value">${safeText(fatteningNumber(result.balance))} đ</div></div>
+      </div></div>
+      ${writable ? `<div class="card"><h3 id="ledgerFormTitle">Thêm khoản thu chi</h3>
+        <form id="ledgerForm" class="form-grid">
+          <label>Ngày<input name="entry_date" type="date" required></label>
+          <label>Loại<select name="type"><option value="income">Thu</option><option value="expense">Chi</option></select></label>
+          <label>Số tiền (đồng)<input name="amount" type="number" min="1" max="9007199254740991" step="1" required></label>
+          <label>Nội dung<input name="description" maxlength="1000" required></label>
+          <button class="btn-sm primary" type="submit">Lưu khoản thu chi</button><button class="btn-sm" type="button" id="ledgerCancelEdit" hidden>Hủy sửa</button>
+        </form></div>` : `<p class="hint">${admin ? 'Admin chỉ xem bảng kê.' : 'Trại hoặc lứa đã lưu trữ; không thể ghi thu chi.'}</p>`}
+      <div class="card"><h3>Các khoản thu chi</h3>${active.length ? table(active, writable) : '<p class="hint">Chưa có khoản thu chi.</p>'}
+        ${cancelled.length ? `<details><summary>Lịch sử khoản đã hủy</summary>${table(cancelled, false)}</details>` : ''}
+      </div>`;
+    if (!writable) return;
+    const form = content.querySelector('#ledgerForm');
+    const input = (name) => form.elements.namedItem(name);
+    const resetForm = () => {
+      editId = null;
+      form.reset();
+      input('entry_date').value = fatteningTodayIso();
+      content.querySelector('#ledgerFormTitle').textContent = 'Thêm khoản thu chi';
+      content.querySelector('#ledgerCancelEdit').hidden = true;
+    };
+    resetForm();
+    content.querySelector('#ledgerCancelEdit').addEventListener('click', resetForm);
+    content.querySelectorAll('[data-edit-ledger]').forEach((button) => button.addEventListener('click', () => {
+      const entry = entries.find((item) => Number(item.id) === Number(button.dataset.editLedger));
+      editId = entry.id;
+      input('entry_date').value = String(entry.entry_date).slice(0, 10);
+      input('type').value = entry.type;
+      input('amount').value = entry.amount;
+      input('description').value = entry.description;
+      content.querySelector('#ledgerFormTitle').textContent = 'Sửa khoản thu chi';
+      content.querySelector('#ledgerCancelEdit').hidden = false;
+      input('entry_date').focus();
+    }));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = form.querySelector('[type="submit"]');
+      const data = Object.fromEntries(new FormData(form).entries());
+      const entry = entries.find((item) => Number(item.id) === Number(editId));
+      if (entry) data.expected_version = entry.version;
+      button.disabled = true;
+      try {
+        await api(entry ? `/fattening/ledger/${entry.id}` : `/fattening/batches/${batch.id}/ledger`, {
+          method: entry ? 'PATCH' : 'POST', body: JSON.stringify(data),
+        });
+      } catch (error) { alert(error.message); button.disabled = false; return; }
+      try { await loadLedger(); }
+      catch (error) { alert(`Đã lưu khoản thu chi, nhưng không tải lại được bảng kê: ${error.message}`); }
+    });
+    content.querySelectorAll('[data-cancel-ledger]').forEach((button) => button.addEventListener('click', async () => {
+      const entry = entries.find((item) => Number(item.id) === Number(button.dataset.cancelLedger));
+      const reason = prompt('Lý do hủy khoản thu chi:');
+      if (!reason) return;
+      button.disabled = true;
+      try {
+        await api(`/fattening/ledger/${entry.id}/cancel`, {
+          method: 'POST', body: JSON.stringify({ reason, expected_version: entry.version }),
+        });
+      } catch (error) { alert(error.message); button.disabled = false; return; }
+      try { await loadLedger(); }
+      catch (error) { alert(`Đã hủy khoản thu chi, nhưng không tải lại được bảng kê: ${error.message}`); }
+    }));
+  }
+  farmSelect.addEventListener('change', () => loadBatches().catch((error) => { info.textContent = error.message; }));
+  batchSelect.addEventListener('change', () => loadLedger().catch((error) => { info.textContent = error.message; }));
 }
 
 async function renderFatteningFarms(container, { role, admin }) {
@@ -290,7 +436,7 @@ async function renderFatteningBatches(container, { role, manager, offset = 0 }) 
   }));
   container.querySelectorAll('[data-delete-batch]').forEach((button) => button.addEventListener('click', async () => {
     const batch = batches.find((item) => Number(item.id) === Number(button.dataset.deleteBatch));
-    if (!confirm(`Xóa VĨNH VIỄN lứa "${batch.batch_code}" tại trại "${batch.farm_name}"? Toàn bộ dữ liệu bán, cám, ghi chết và lịch sử đóng/mở của lứa sẽ bị xóa. Không thể khôi phục từ ứng dụng.`)) return;
+    if (!confirm(`Xóa VĨNH VIỄN lứa "${batch.batch_code}" tại trại "${batch.farm_name}"? Toàn bộ dữ liệu bán, cám, thu chi, ghi chết và lịch sử đóng/mở của lứa sẽ bị xóa. Không thể khôi phục từ ứng dụng.`)) return;
     const confirmation = prompt(`Nhập chính xác mã lứa "${batch.batch_code}" để xác nhận xóa vĩnh viễn:`);
     if (confirmation === null) return;
     if (confirmation !== batch.batch_code) return alert('Mã lứa không khớp. Chưa xóa dữ liệu.');

@@ -265,6 +265,23 @@ CREATE TABLE IF NOT EXISTS fattening_reopen_logs (
   created_at TEXT NOT NULL DEFAULT now_utc_text()
 );
 
+CREATE TABLE IF NOT EXISTS fattening_ledger_entries (
+  id SERIAL PRIMARY KEY,
+  batch_id INTEGER NOT NULL REFERENCES fattening_batches(id) ON DELETE RESTRICT,
+  entry_date DATE NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('income', 'expense')),
+  amount BIGINT NOT NULL CHECK (amount > 0 AND amount <= 9007199254740991),
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cancelled')),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT now_utc_text(),
+  updated_at TEXT NOT NULL DEFAULT now_utc_text(),
+  cancelled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  cancelled_at TEXT,
+  cancellation_reason TEXT
+);
+
 CREATE TABLE IF NOT EXISTS farm_feature_permissions (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
@@ -300,4 +317,5 @@ CREATE INDEX IF NOT EXISTS idx_fattening_batches_farm_status_date ON fattening_b
 CREATE INDEX IF NOT EXISTS idx_fattening_sales_batch_date ON fattening_sales(batch_id, sale_date) WHERE status = 'active';
 CREATE INDEX IF NOT EXISTS idx_fattening_feed_batch_date ON fattening_feed_records(batch_id, from_date) WHERE status = 'active';
 CREATE INDEX IF NOT EXISTS idx_fattening_mortality_batch_date ON fattening_mortalities(batch_id, death_date) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_fattening_ledger_batch_date ON fattening_ledger_entries(batch_id, entry_date, id);
 CREATE INDEX IF NOT EXISTS idx_farm_feature_permissions_farm ON farm_feature_permissions(farm_id, feature);
