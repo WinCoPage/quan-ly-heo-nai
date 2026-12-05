@@ -83,3 +83,9 @@ Trước khi cập nhật Render: sao lưu và kiểm tra khả năng khôi ph�
 - Đổi nhãn giao diện phần ghi nhận thành “Ghi nhận heo bệnh, chết”. Nghiệp vụ hiện tại vẫn chỉ đếm heo chết và trừ vào số tồn; giao diện đã nêu rõ để không hiểu nhầm là ghi nhận bệnh không chết.
 - Đã kiểm thử API lưu trữ/khôi phục, quyền admin và bảo toàn lịch sử trong `tests/fattening-archive.test.js` với PostgreSQL cục bộ biệt lập; migration từ schema cũ cũng được chạy hai lần để kiểm tra tính idempotent.
 - Đã kiểm thử bộ lọc báo cáo và tất cả sheet Excel khi lưu trữ/khôi phục từng lứa, trại, chuồng; lứa không gán chuồng vẫn được đưa vào báo cáo khi đang hoạt động.
+
+## Thay đổi ghi bán và xóa lứa
+
+- Không còn biểu mẫu ghi heo bệnh/chết mới trong giao diện; ghi các trường hợp bán này trong ghi chú của đợt bán. Bản ghi chết trước đây vẫn được giữ và tính vào tồn đàn, hiển thị trong lịch sử riêng.
+- Đợt bán đã hủy không hiển thị trong bảng bán thông thường và không được cộng vào tóm tắt; lịch sử hủy vẫn có thể mở để kiểm tra.
+- Nhân viên thị trường có thể xóa vĩnh viễn lứa chưa lưu trữ thuộc trại được giao ở mọi trạng thái. Xóa luôn các đợt bán, cám, ghi chết và lịch sử đóng/mở của lứa; cần xác nhận và nhập mã lứa. Không thể khôi phục từ ứng dụng. Nhật ký audit và các bản sao lưu hiện có không bị xóa.

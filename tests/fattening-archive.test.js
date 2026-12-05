@@ -177,6 +177,51 @@ if (!testUrl) {
       assert.equal((await request(`/farms/${farmId}/restore`, 'POST', {}, adminToken)).status, 200);
       await assertReport(adminToken, [linkedCode, noBarnCode]);
       assert.equal((await db.prepare('SELECT COUNT(*)::int AS total FROM fattening_batches WHERE id IN (?, ?)').get(batchId, noBarn.lastInsertRowid)).total, 2);
+
+      const sale = await db.prepare('SELECT * FROM fattening_sales WHERE batch_id = ?').get(batchId);
+      assert.equal((await request(`/fattening/sales/${sale.id}/cancel`, 'POST', {
+        reason: 'Nhập nhầm', expected_version: sale.version,
+      }, staffToken)).status, 200);
+      const afterCancel = await request(`/fattening/batches/${batchId}`, 'GET', undefined, staffToken);
+      assert.equal(afterCancel.data.summary.sold_count, 0);
+      assert.equal(afterCancel.data.summary.total_sold_weight_kg, '0.000');
+      assert.equal(afterCancel.data.summary.remaining_count, 4);
+      assert.equal(afterCancel.data.sales[0].status, 'cancelled');
+
+      const otherFarm = await db.prepare("INSERT INTO farms (name) VALUES ('Other farm') RETURNING id").run();
+      const otherBatch = await db.prepare(
+        "INSERT INTO fattening_batches (farm_id, batch_code) VALUES (?, ?) RETURNING id"
+      ).run(otherFarm.lastInsertRowid, `OTHER-${suffix}`);
+      assert.equal((await request(`/fattening/batches/${otherBatch.lastInsertRowid}`, 'DELETE', { expected_version: 1 }, staffToken)).status, 403);
+      assert.equal((await request(`/fattening/batches/${batchId}`, 'DELETE', { expected_version: afterCancel.data.version }, adminToken)).status, 403);
+      assert.equal((await request(`/fattening/batches/${batchId}`, 'DELETE', { expected_version: 1 }, staffToken)).status, 409);
+      assert.equal((await request(`/fattening/batches/${batchId}/archive`, 'POST', {}, adminToken)).status, 200);
+      const archived = await db.prepare('SELECT version FROM fattening_batches WHERE id = ?').get(batchId);
+      assert.equal((await request(`/fattening/batches/${batchId}`, 'DELETE', { expected_version: archived.version }, staffToken)).status, 409);
+      assert.equal((await request(`/fattening/batches/${batchId}/restore`, 'POST', {}, adminToken)).status, 200);
+      const current = await db.prepare('SELECT version FROM fattening_batches WHERE id = ?').get(batchId);
+      await db.prepare("INSERT INTO fattening_reopen_logs (batch_id, reason) VALUES (?, 'test')").run(batchId);
+      assert.equal((await request(`/fattening/batches/${batchId}`, 'DELETE', { expected_version: current.version }, staffToken)).status, 200);
+      for (const table of ['fattening_batches', 'fattening_sales', 'fattening_feed_records', 'fattening_mortalities', 'fattening_reopen_logs']) {
+        const key = table === 'fattening_batches' ? 'id' : 'batch_id';
+        assert.equal((await db.prepare(`SELECT COUNT(*)::int AS total FROM ${table} WHERE ${key} = ?`).get(batchId)).total, 0);
+      }
+      const audit = await db.prepare("SELECT action, actor_id FROM audit_logs WHERE entity_type = 'fattening_batch' AND entity_id = ? AND action = 'delete_permanently'").get(batchId);
+      assert.equal(audit.actor_id, staffUser.lastInsertRowid);
+      await assertReport(adminToken, [noBarnCode]);
+
+      const viewerName = `archive_viewer_${suffix}`;
+      await db.prepare(
+        "INSERT INTO users (username, password_hash, role, status) VALUES (?, ?, 'viewer', 'approved')"
+      ).run(viewerName, passwordHash);
+      const viewerToken = await login(viewerName);
+      assert.equal((await request(`/fattening/batches/${noBarn.lastInsertRowid}`, 'DELETE', { expected_version: 1 }, viewerToken)).status, 403);
+      await db.prepare("UPDATE fattening_batches SET status = 'closed' WHERE id = ?").run(noBarn.lastInsertRowid);
+      assert.equal((await request(`/fattening/batches/${noBarn.lastInsertRowid}`, 'DELETE', { expected_version: 1 }, staffToken)).status, 200);
+      const draft = await db.prepare(
+        "INSERT INTO fattening_batches (farm_id, batch_code) VALUES (?, ?) RETURNING id"
+      ).run(farmId, `DRAFT-${suffix}`);
+      assert.equal((await request(`/fattening/batches/${draft.lastInsertRowid}`, 'DELETE', { expected_version: 1 }, staffToken)).status, 200);
     } finally {
       if (server) await new Promise((resolve) => server.close(resolve));
       await db.close();

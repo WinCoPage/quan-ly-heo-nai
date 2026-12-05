@@ -229,6 +229,7 @@ async function renderFatteningFarms(container, { role, admin }) {
 }
 
 async function renderFatteningBatches(container, { role, manager, offset = 0 }) {
+  container.dataset.batchOffset = String(offset);
   const farms = await api('/fattening/farms');
   const includeArchived = role === 'admin' && container.dataset.includeArchived === 'true';
   const response = await api(`/fattening/batches?limit=100&offset=${offset}${includeArchived ? '&include_archived=1' : ''}`);
@@ -253,7 +254,7 @@ async function renderFatteningBatches(container, { role, manager, offset = 0 }) 
         <td>${safeText(batch.farm_name)}</td><td>${safeText(batch.batch_code)}</td><td>${safeText(fatteningDate(batch.arrival_date))}</td>
         <td>${safeText(batch.initial_count ?? '—')}</td><td>${safeText(batch.sold_count)}</td><td>${safeText(batch.dead_count)}</td><td>${safeText(batch.remaining_count)}</td>
         <td>${batch.metrics_status === 'ready' ? safeText(fatteningNumber(batch.kg_per_bag)) : safeText(batch.metrics_status === 'unclosed' ? 'Chưa chốt' : 'Chưa đủ dữ liệu')}</td>
-        <td>${safeText(batch.archived_at ? `Đã lưu trữ · ${fatteningStatus(batch.status)}` : fatteningStatus(batch.status))}</td><td><button class="btn-sm" data-open-batch="${batch.id}">Chi tiết</button>${role === 'admin' ? (batch.archived_at ? ` <button class="btn-sm" data-restore-batch="${batch.id}">Khôi phục</button>` : ` <button class="btn-sm" data-archive-batch="${batch.id}">Lưu trữ</button>`) : ''}</td></tr>`).join('') : '<tr><td colspan="10">Chưa có lứa trong phạm vi được cấp.</td></tr>'}</tbody></table></div>
+        <td>${safeText(batch.archived_at ? `Đã lưu trữ · ${fatteningStatus(batch.status)}` : fatteningStatus(batch.status))}</td><td><button class="btn-sm" data-open-batch="${batch.id}">Chi tiết</button>${role === 'admin' ? (batch.archived_at ? ` <button class="btn-sm" data-restore-batch="${batch.id}">Khôi phục</button>` : ` <button class="btn-sm" data-archive-batch="${batch.id}">Lưu trữ</button>`) : role === 'market_staff' ? ` <button class="btn-sm danger" data-delete-batch="${batch.id}">Xóa</button>` : ''}</td></tr>`).join('') : '<tr><td colspan="10">Chưa có lứa trong phạm vi được cấp.</td></tr>'}</tbody></table></div>
     </div><div class="toolbar" id="batchPager"><span class="hint">Hiển thị ${response.total ? offset + 1 : 0}–${Math.min(offset + response.rows.length, response.total)} / ${response.total}</span>
       <div><button class="btn-sm" id="batchPrev" ${offset <= 0 ? 'disabled' : ''}>Trang trước</button>
       <button class="btn-sm" id="batchNext" ${offset + response.rows.length >= response.total ? 'disabled' : ''}>Trang sau</button></div>
@@ -273,6 +274,18 @@ async function renderFatteningBatches(container, { role, manager, offset = 0 }) 
       await api(`/fattening/batches/${id}/${restoring ? 'restore' : 'archive'}`, { method: 'POST' });
       await renderFatteningBatches(container, { role, manager });
     } catch (error) { alert(error.message); }
+  }));
+  container.querySelectorAll('[data-delete-batch]').forEach((button) => button.addEventListener('click', async () => {
+    const batch = batches.find((item) => Number(item.id) === Number(button.dataset.deleteBatch));
+    if (!confirm(`Xóa VĨNH VIỄN lứa "${batch.batch_code}" tại trại "${batch.farm_name}"? Toàn bộ dữ liệu bán, cám, ghi chết và lịch sử đóng/mở của lứa sẽ bị xóa. Không thể khôi phục từ ứng dụng.`)) return;
+    const confirmation = prompt(`Nhập chính xác mã lứa "${batch.batch_code}" để xác nhận xóa vĩnh viễn:`);
+    if (confirmation === null) return;
+    if (confirmation !== batch.batch_code) return alert('Mã lứa không khớp. Chưa xóa dữ liệu.');
+    button.disabled = true;
+    try {
+      await api(`/fattening/batches/${batch.id}`, { method: 'DELETE', body: JSON.stringify({ expected_version: batch.version }) });
+      await renderFatteningBatches(container, { role, manager, offset: batches.length === 1 ? Math.max(0, offset - 100) : offset });
+    } catch (error) { alert(error.message); button.disabled = false; }
   }));
   if (manager && farms.length) {
     const form = container.querySelector('#batchCreateForm');
@@ -304,12 +317,17 @@ async function renderFatteningBatches(container, { role, manager, offset = 0 }) 
 }
 
 async function openFatteningBatch(container, id, { role, manager }) {
+  const canManage = manager;
   const batch = await api(`/fattening/batches/${id}`);
   const box = container.querySelector('#batchDetail');
   const summary = batch.summary;
   manager = manager && !batch.archived_at && batch.farm_status === 'active';
   const canWrite = manager && batch.status === 'active';
   const cancelled = (item) => item.status === 'cancelled';
+  const refreshBatch = async () => {
+    await renderFatteningBatches(container, { role, manager: canManage, offset: Number(container.dataset.batchOffset || 0) });
+    await openFatteningBatch(container, id, { role, manager: canManage });
+  };
   box.innerHTML = `
     <div class="card">
       <div class="toolbar"><h3>${safeText(batch.farm_name || '')} · Lứa ${safeText(batch.batch_code)}</h3><span class="badge ${safeText(batch.status === 'closed' ? 'approved' : batch.status === 'draft' ? 'pending' : 'approved')}">${safeText(batch.archived_at ? 'Đã lưu trữ · ' : '')}${safeText(fatteningStatus(batch.status))}</span>
@@ -340,7 +358,7 @@ async function openFatteningBatch(container, id, { role, manager }) {
             <label>Ngày bán<input name="sale_date" type="date" required></label>
             <label>Số con<input name="pig_count" type="number" min="1" required></label>
             <label>Tổng kg bán<input name="total_weight_kg" type="text" inputmode="decimal" required></label>
-            <label>Ghi chú<input name="note"></label><button class="btn-sm primary">Lưu đợt bán</button>
+            <label>Ghi chú (ví dụ: heo bệnh, chết)<input name="note" maxlength="1000"></label><button class="btn-sm primary">Lưu đợt bán</button>
           </form>
           <form id="feedForm"><h4>Ghi lượng cám phát sinh</h4>
             <label>Từ ngày<input name="from_date" type="date" required></label>
@@ -350,11 +368,6 @@ async function openFatteningBatch(container, id, { role, manager }) {
             <label>Thương hiệu<input name="brand"></label><label>Ghi chú<input name="note"></label>
             <label><input name="is_summary" type="checkbox" value="true"> Ghi tổng cho cả lứa (chỉ khi chưa có chi tiết)</label>
             <button class="btn-sm primary">Lưu lượng cám</button>
-          </form>
-          <form id="deathForm"><h4>Ghi nhận heo bệnh, chết</h4>
-            <label>Ngày<input name="death_date" type="date" required></label>
-            <label>Số con<input name="pig_count" type="number" min="1" required></label>
-            <label>Nguyên nhân/ghi chú<input name="note"></label><p class="hint">Ghi nhận này làm giảm số con còn lại; chỉ nhập số heo chết.</p><button class="btn-sm primary">Lưu ghi nhận</button>
           </form>
         </div>` : ''}
       ${canWrite ? `
@@ -370,9 +383,10 @@ async function openFatteningBatch(container, id, { role, manager }) {
       · Kg/Bao: ${safeText(summary.metrics_status === 'ready' ? fatteningNumber(summary.kg_per_bag) : summary.metrics_status === 'unclosed' ? 'Chưa chốt' : 'Chưa đủ dữ liệu')}</p>
       ${summary.includes_mortality ? '<p class="hint">Chỉ số tăng trọng ròng có bao gồm ảnh hưởng hao hụt đàn.</p>' : ''}
       ${summary.mixed_bag_sizes ? '<p class="msg">Lứa có nhiều quy cách bao cám; cần lưu ý khi so sánh chỉ số Kg/Bao.</p>' : ''}
-      <h4>Các đợt bán</h4>${fatteningHistoryTable(batch.sales, 'sale', canWrite)}
+      <h4>Các đợt bán</h4>${fatteningHistoryTable(batch.sales.filter((item) => !cancelled(item)), 'sale', canWrite)}
+      ${batch.sales.some(cancelled) ? `<details><summary>Lịch sử đợt bán đã hủy</summary>${fatteningHistoryTable(batch.sales.filter(cancelled), 'sale', false)}</details>` : ''}
       <h4>Cám phát sinh</h4>${fatteningHistoryTable(batch.feed_records, 'feed', canWrite)}
-      <h4>Ghi nhận heo bệnh, chết</h4>${fatteningHistoryTable(batch.mortalities, 'death', canWrite)}
+      ${batch.mortalities.length ? `<details><summary>Ghi nhận chết trước đây</summary><p class="hint">Các bản ghi cũ vẫn được tính vào tồn đàn; đợt bán heo bệnh, chết mới ghi ở mục bán.</p>${fatteningHistoryTable(batch.mortalities, 'death', canWrite)}</details>` : ''}
       <details><summary>Lịch sử đóng/mở</summary><p>Đóng bởi #${safeText(batch.closed_by || '—')} lúc ${safeText(formatTimestamp(batch.closed_at))}</p><p>${safeText(batch.closed_note || '')}</p>
         ${(batch.reopen_logs || []).map((entry) => `<p>Mở lại bởi ${safeText(entry.actor_name || '—')} lúc ${safeText(formatTimestamp(entry.created_at))}: ${safeText(entry.reason)}</p>`).join('')}
       </details>
@@ -391,14 +405,14 @@ async function openFatteningBatch(container, id, { role, manager }) {
       event.preventDefault();
       const data = Object.fromEntries(new FormData(event.currentTarget).entries());
       data.expected_version = batch.version;
-      try { await api(`/fattening/batches/${id}`, { method: 'PATCH', body: JSON.stringify(data) }); await openFatteningBatch(container, id, { role, manager }); }
+      try { await api(`/fattening/batches/${id}`, { method: 'PATCH', body: JSON.stringify(data) }); await refreshBatch(); }
       catch (error) { alert(error.message); }
     });
     box.querySelector('#confirmBatch').addEventListener('click', async () => {
       if (Number(summary.transport_loss_kg) < 0 && !batch.note) return alert('Ghi chú lý do chênh lệch kg âm trước khi xác nhận lứa.');
       try {
         const updated = await api(`/fattening/batches/${id}/confirm`, { method: 'POST', body: JSON.stringify({ expected_version: batch.version }) });
-        await openFatteningBatch(container, id, { role, manager });
+        await refreshBatch();
       } catch (error) { alert(error.message); }
     });
   }
@@ -412,20 +426,19 @@ async function openFatteningBatch(container, id, { role, manager }) {
         try {
           const data = normalize(Object.fromEntries(new FormData(form).entries()));
           await api(endpoint, { method: 'POST', body: JSON.stringify(data) });
-          await openFatteningBatch(container, id, { role, manager });
+          await refreshBatch();
         } catch (error) { alert(error.message); if (button) button.disabled = false; }
       });
     };
     submitRecord('#saleForm', `/fattening/batches/${id}/sales`);
     submitRecord('#feedForm', `/fattening/batches/${id}/feed`, (data) => ({ ...data, is_summary: data.is_summary === 'true' }));
-    submitRecord('#deathForm', `/fattening/batches/${id}/mortalities`);
     box.querySelector('#closeBatch').addEventListener('click', async () => {
       try {
         await api(`/fattening/batches/${id}/close`, { method: 'POST', body: JSON.stringify({
           expected_version: batch.version, feed_confirmed: box.querySelector('#feedConfirmed').checked,
           note: box.querySelector('#closeNote').value,
         }) });
-        await openFatteningBatch(container, id, { role, manager });
+        await refreshBatch();
       } catch (error) { alert(error.message); }
     });
   }
@@ -434,7 +447,7 @@ async function openFatteningBatch(container, id, { role, manager }) {
     if (!reason) return;
     try {
       await api(`/fattening/batches/${id}/reopen`, { method: 'POST', body: JSON.stringify({ reason }) });
-      await openFatteningBatch(container, id, { role, manager });
+      await refreshBatch();
     } catch (error) { alert(error.message); }
   });
   box.querySelectorAll('[data-cancel-record]').forEach((button) => button.addEventListener('click', async () => {
@@ -445,7 +458,7 @@ async function openFatteningBatch(container, id, { role, manager }) {
     const version = Number(button.dataset.version);
     try {
       await api(`/fattening/${path}/${button.dataset.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason, expected_version: version }) });
-      await openFatteningBatch(container, id, { role, manager });
+      await refreshBatch();
     } catch (error) { alert(error.message); }
   }));
   box.querySelectorAll('[data-edit-sale]').forEach((button) => button.addEventListener('click', async () => {
@@ -463,7 +476,7 @@ async function openFatteningBatch(container, id, { role, manager }) {
         expected_version: Number(button.dataset.version), sale_date: saleDate,
         pig_count: pigCount, total_weight_kg: totalWeight, note,
       }) });
-      await openFatteningBatch(container, id, { role, manager });
+      await refreshBatch();
     } catch (error) { alert(error.message); }
   }));
 }

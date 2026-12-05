@@ -519,6 +519,25 @@ router.get('/batches/:id', asyncHandler(async (req, res) => {
   res.json(await batchDetails(batch));
 }));
 
+router.delete('/batches/:id', requireRole('market_staff'), transactional(async (req, res) => {
+  const id = positiveId(req.params.id, 'Lứa');
+  const batch = await requireBatch(req, id, { activeFarm: false, lock: true });
+  await assertVersion('fattening_batches', id, req.body?.expected_version, 'Lứa');
+  const deleted = {};
+  for (const [table, key] of [
+    ['fattening_sales', 'sales'],
+    ['fattening_feed_records', 'feed_records'],
+    ['fattening_mortalities', 'mortalities'],
+    ['fattening_reopen_logs', 'reopen_logs'],
+  ]) {
+    deleted[key] = (await db.prepare(`DELETE FROM ${table} WHERE batch_id = ?`).run(id)).changes;
+  }
+  await db.prepare('DELETE FROM fattening_batches WHERE id = ?').run(id);
+  await recordAudit(db, req.user, 'fattening_batch', id, 'delete_permanently',
+    { farm_id: batch.farm_id, batch_code: batch.batch_code, status: batch.status, deleted }, null);
+  res.json({ message: 'Đã xóa vĩnh viễn lứa và dữ liệu liên quan' });
+}));
+
 router.post('/batches/:id/archive', requireRole('admin'), transactional(async (req, res) => {
   const id = positiveId(req.params.id, 'Lứa');
   const batch = await requireBatch(req, id, { activeFarm: false, lock: true, allowArchived: true });
