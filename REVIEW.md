@@ -89,3 +89,8 @@ Trước khi cập nhật Render: sao lưu và kiểm tra khả năng khôi ph�
 - Không còn biểu mẫu ghi heo bệnh/chết mới trong giao diện; ghi các trường hợp bán này trong ghi chú của đợt bán. Bản ghi chết trước đây vẫn được giữ và tính vào tồn đàn, hiển thị trong lịch sử riêng.
 - Đợt bán đã hủy không hiển thị trong bảng bán thông thường và không được cộng vào tóm tắt; lịch sử hủy vẫn có thể mở để kiểm tra.
 - Nhân viên thị trường có thể xóa vĩnh viễn lứa chưa lưu trữ thuộc trại được giao ở mọi trạng thái. Xóa luôn các đợt bán, cám, ghi chết và lịch sử đóng/mở của lứa; cần xác nhận và nhập mã lứa. Không thể khôi phục từ ứng dụng. Nhật ký audit và các bản sao lưu hiện có không bị xóa.
+
+## Sửa thêm chuồng
+
+- Giữ tham chiếu biểu mẫu qua thao tác bất đồng bộ, tránh báo lỗi sau khi chuồng đã được lưu; tạm khóa nút khi đang gửi.
+- Nếu đã lưu nhưng không tải lại được danh sách, giao diện thông báo rõ để tránh thêm trùng. Kiểm thử giao diện bằng `tests/fattening-barn-ui.test.js`.

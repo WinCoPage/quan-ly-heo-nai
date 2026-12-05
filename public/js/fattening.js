@@ -220,10 +220,23 @@ async function renderFatteningFarms(container, { role, admin }) {
   container.querySelector('#barnCreateForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!barnFarm.value) return alert('Vui lòng tạo hoặc chọn trại trước.');
-    const data = Object.fromEntries(new FormData(event.currentTarget).entries());
-    await api(`/fattening/farms/${barnFarm.value}/barns`, { method: 'POST', body: JSON.stringify(data) });
-    event.currentTarget.reset();
-    await loadBarns();
+    const form = event.currentTarget;
+    const submit = form.querySelector('[type="submit"]');
+    const data = Object.fromEntries(new FormData(form).entries());
+    submit.disabled = true;
+    try {
+      await api(`/fattening/farms/${barnFarm.value}/barns`, { method: 'POST', body: JSON.stringify(data) });
+      form.reset();
+      try {
+        await loadBarns();
+      } catch (error) {
+        alert(`Đã thêm chuồng, nhưng không tải được danh sách: ${error.message}`);
+      }
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      submit.disabled = false;
+    }
   });
   await loadBarns();
 }
