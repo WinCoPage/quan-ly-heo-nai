@@ -32,6 +32,7 @@ let state = {
 const $app = document.getElementById('app');
 const $userBox = document.getElementById('userBox');
 const $userInfo = document.getElementById('userInfo');
+const $brandTitle = document.getElementById('brandTitle');
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -81,6 +82,10 @@ function clearSession() {
 const ROLE_LABEL = { admin: 'Quản trị viên', staff: 'Nhân viên chăm sóc', viewer: 'Người xem', market_staff: 'Nhân viên thị trường', farm_owner: 'Chủ trại' };
 
 function renderTopbar() {
+  const isFarmOwner = state.user?.role === 'farm_owner';
+  const brandTitle = isFarmOwner ? 'Quản Lý Trại Heo WINCO' : 'Quản Lý Trại Nái WINCO';
+  $brandTitle.textContent = brandTitle;
+  document.title = brandTitle;
   if (!state.user) {
     $userBox.classList.add('hidden');
     return;
