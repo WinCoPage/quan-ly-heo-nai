@@ -22,7 +22,7 @@ async function authRequired(req, res, next) {
   try {
     const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
     const user = await db.prepare(
-      'SELECT id, username, full_name, role, status, farm_id, can_care, can_manage_farm, token_version FROM users WHERE id = ?'
+      'SELECT id, username, full_name, role, status, farm_id, farm_owner_id, can_care, can_manage_farm, token_version FROM users WHERE id = ?'
     ).get(payload.id);
     if (!user || user.status !== 'approved') {
       return res.status(401).json({ error: 'Tài khoản không còn hoạt động' });

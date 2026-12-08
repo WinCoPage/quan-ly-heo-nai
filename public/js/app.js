@@ -78,7 +78,7 @@ function clearSession() {
   localStorage.removeItem('user');
 }
 
-const ROLE_LABEL = { admin: 'Quản trị viên', staff: 'Nhân viên chăm sóc', viewer: 'Người xem', market_staff: 'Nhân viên thị trường' };
+const ROLE_LABEL = { admin: 'Quản trị viên', staff: 'Nhân viên chăm sóc', viewer: 'Người xem', market_staff: 'Nhân viên thị trường', farm_owner: 'Chủ trại' };
 
 function renderTopbar() {
   if (!state.user) {
@@ -595,6 +595,16 @@ async function renderAdminUsersTab(container) {
   container.innerHTML = `
     <div class="card">
       <div class="toolbar">
+        <div><h3 style="margin:0">Tài khoản chủ trại</h3><p class="hint">Mỗi hồ sơ chủ trại được gán một tài khoản chỉ xem các trại thuộc hồ sơ đó.</p></div>
+        <button class="btn-sm primary" id="btnAddFarmOwnerAccount">+ Tạo tài khoản chủ trại</button>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Chủ trại</th><th>Tên đăng nhập</th><th>Trại được xem</th><th>Trạng thái</th><th>Hành động</th></tr></thead>
+        <tbody id="farmOwnerAccountsTbody"><tr><td colspan="5">Đang tải...</td></tr></tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <div class="toolbar">
         <h3 style="margin:0">Nhân viên chăm sóc</h3>
         <button class="btn-sm primary" id="btnAddStaff">+ Tạo tài khoản nhân viên</button>
       </div>
@@ -623,10 +633,22 @@ async function renderAdminUsersTab(container) {
   }
 
   async function refresh() {
-    const all = await api('/users');
+    const [all, owners] = await Promise.all([api('/users'), api('/fattening/owners?include_archived=1')]);
     const staff = all.filter((u) => u.role === 'staff' || u.role === 'admin');
     const marketStaff = all.filter((u) => u.role === 'market_staff');
     const viewers = all.filter((u) => u.role === 'viewer');
+    const ownerAccounts = all.filter((u) => u.role === 'farm_owner');
+
+    container.querySelector('#farmOwnerAccountsTbody').innerHTML = ownerAccounts.length
+      ? ownerAccounts.map((user) => {
+        const owner = owners.find((item) => Number(item.id) === Number(user.farm_owner_id));
+        const farms = state.farms.filter((farm) => Number(farm.owner_id) === Number(user.farm_owner_id));
+        return `<tr><td>${safeText(owner?.full_name || user.full_name)}</td><td>${safeText(user.username)}</td>
+          <td>${safeText(farms.map((farm) => farm.name).join(', ') || 'Chưa có trại đang hoạt động')}</td>
+          <td><span class="badge ${safeText(user.status)}">${user.status === 'approved' ? 'Đã duyệt' : user.status === 'rejected' ? 'Đã khóa' : 'Chờ duyệt'}</span></td>
+          <td><button class="btn-sm danger" data-del="${user.id}">Xoá</button></td></tr>`;
+      }).join('')
+      : '<tr><td colspan="5">Chưa có tài khoản chủ trại.</td></tr>';
 
     container.querySelector('#staffTbody').innerHTML = staff
       .map(
@@ -685,6 +707,67 @@ async function renderAdminUsersTab(container) {
       })
     );
   }
+
+  container.querySelector('#btnAddFarmOwnerAccount').addEventListener('click', async () => {
+    let owners;
+    let users;
+    try {
+      [owners, users] = await Promise.all([api('/fattening/owners?include_archived=1'), api('/users')]);
+    } catch (error) {
+      alert(error.message);
+      return;
+    }
+    const assigned = new Set(users.filter((user) => user.role === 'farm_owner').map((user) => Number(user.farm_owner_id)));
+    const availableOwners = owners.filter((owner) => owner.status === 'active' && !assigned.has(Number(owner.id)));
+    if (!availableOwners.length) {
+      alert('Không còn hồ sơ chủ trại đang hoạt động chưa được gán tài khoản. Hãy tạo hồ sơ chủ trại trước.');
+      return;
+    }
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="modal" style="width:440px">
+        <h3>Tạo tài khoản chủ trại</h3>
+        <form id="farmOwnerAccountForm">
+          <label>Hồ sơ chủ trại</label>
+          <select name="farm_owner_id" required>${availableOwners.map((owner) => `<option value="${owner.id}">${safeText(owner.full_name)}${owner.phone ? ` · ${safeText(owner.phone)}` : ''}</option>`).join('')}</select>
+          <label>Tên đăng nhập</label><input name="username" required autocomplete="username" />
+          <label>Mật khẩu</label><input name="password" type="password" required minlength="8" autocomplete="new-password" />
+          <p class="hint">Tài khoản được kích hoạt ngay và chỉ có quyền xem dữ liệu Heo gột thuộc hồ sơ đã chọn.</p>
+          <p class="msg" id="farmOwnerAccountMsg"></p>
+          <div class="modal-actions">
+            <button type="button" class="btn-sm" id="cancelFarmOwnerAccount">Huỷ</button>
+            <button type="submit" class="btn-sm primary">Tạo tài khoản</button>
+          </div>
+        </form>
+      </div>`;
+    document.body.appendChild(backdrop);
+    backdrop.querySelector('#cancelFarmOwnerAccount').addEventListener('click', () => backdrop.remove());
+    backdrop.querySelector('#farmOwnerAccountForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const data = new FormData(form);
+      const button = form.querySelector('[type="submit"]');
+      button.disabled = true;
+      try {
+        await api('/users', {
+          method: 'POST',
+          body: JSON.stringify({
+            full_name: availableOwners.find((owner) => Number(owner.id) === Number(data.get('farm_owner_id')))?.full_name,
+            username: data.get('username'),
+            password: data.get('password'),
+            role: 'farm_owner',
+            farm_owner_id: data.get('farm_owner_id'),
+          }),
+        });
+        backdrop.remove();
+        await refresh();
+      } catch (error) {
+        form.querySelector('#farmOwnerAccountMsg').textContent = error.message;
+        button.disabled = false;
+      }
+    });
+  });
 
   container.querySelector('#btnAddStaff').addEventListener('click', () => {
     const backdrop = document.createElement('div');
@@ -1414,6 +1497,7 @@ function renderApp() {
   if (state.user.role === 'admin') return renderAdminDashboard();
   if (state.user.role === 'staff') return renderStaffDashboard();
   if (state.user.role === 'market_staff') return renderFatteningDashboard($app, { role: 'market_staff' });
+  if (state.user.role === 'farm_owner') return renderFatteningDashboard($app, { role: 'farm_owner' });
   return renderViewerHome();
 }
 

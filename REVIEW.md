@@ -125,3 +125,10 @@ Trước khi cập nhật Render: sao lưu và kiểm tra khả năng khôi ph�
 - Chuẩn hóa tiêu đề các thẻ và khu vực chi tiết lứa bằng kiểu chữ sans-serif chuyên nghiệp, chữ in hoa, đậm hơn và phân cấp cỡ chữ rõ ràng.
 - Tăng độ dễ đọc của nhãn biểu mẫu, tiêu đề bảng, thẻ chỉ số và tab; bổ sung khoảng cách/đường phân cách và điều chỉnh trên màn hình nhỏ.
 - CSS chỉ áp dụng trong phân hệ Heo gột, không ảnh hưởng các màn hình khác.
+
+## Tài khoản chủ trại
+
+- Admin có thể tạo một tài khoản đăng nhập cho mỗi hồ sơ chủ trại đang hoạt động. Một hồ sơ chủ trại có thể gắn với nhiều trại ở các địa chỉ khác nhau.
+- Tài khoản chủ trại chỉ đọc dữ liệu Heo gột của các trại gắn đúng hồ sơ; xem được danh sách lứa, báo cáo, Excel và bảng kê thu chi. Không có quyền thêm, sửa, hủy, xóa hoặc quản lý trại.
+- API xác định phạm vi theo `farm_owners` liên kết với tài khoản, không tin cậy trại do trình duyệt gửi. Thay đổi vai trò hoặc hồ sơ liên kết thu hồi phiên đăng nhập cũ.
+- Migration mở rộng role và liên kết tài khoản–hồ sơ theo cách idempotent. Test API giới hạn trại, nhiều trại và từ chối thao tác ghi nằm tại `tests/farm-owner-access.test.js`; cần PostgreSQL cục bộ biệt lập như các test tích hợp Heo gột khác.

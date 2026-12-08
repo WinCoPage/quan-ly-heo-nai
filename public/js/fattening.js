@@ -61,7 +61,7 @@ async function renderFatteningDashboard(container, { role }) {
   const tabs = [
     ...(manager ? [{ id: 'farms', label: 'Trại, chủ trại, chuồng' }] : []),
     { id: 'batches', label: 'Danh sách lứa' },
-    ...(manager ? [{ id: 'ledger', label: 'Bảng Kê Thu Chi' }] : []),
+    ...(manager || role === 'farm_owner' ? [{ id: 'ledger', label: 'Bảng Kê Thu Chi' }] : []),
     { id: 'report', label: 'Báo cáo & Excel' },
     ...(admin ? [{ id: 'permissions', label: 'Quyền người xem' }] : []),
   ];
@@ -147,7 +147,7 @@ async function renderFatteningLedger(container, { role }) {
     const result = await api(`/fattening/batches/${batch.id}/ledger`);
     if (batchSelect.value !== selectedId || Number(farmSelect.value) !== Number(farm.id)) return;
     entries = result.rows;
-    const writable = !admin && farm.status === 'active' && !batch.archived_at;
+    const writable = role === 'market_staff' && farm.status === 'active' && !batch.archived_at;
     info.textContent = `Trại: ${farm.name} · Chuồng: ${barnLabel(batch)} · Lứa: ${batch.batch_code} (${fatteningStatus(batch.status)})${batch.archived_at ? ' · Đã lưu trữ' : ''}`;
     const active = entries.filter((entry) => entry.status === 'active');
     const cancelled = entries.filter((entry) => entry.status === 'cancelled');
@@ -170,7 +170,7 @@ async function renderFatteningLedger(container, { role }) {
           <label>Số tiền (đồng)<input name="amount" type="number" min="1" max="9007199254740991" step="1" required></label>
           <label>Nội dung<input name="description" maxlength="1000" required></label>
           <button class="btn-sm primary" type="submit">Lưu khoản thu chi</button><button class="btn-sm" type="button" id="ledgerCancelEdit" hidden>Hủy sửa</button>
-        </form></div>` : `<p class="hint">${admin ? 'Admin chỉ xem bảng kê.' : 'Trại hoặc lứa đã lưu trữ; không thể ghi thu chi.'}</p>`}
+        </form></div>` : `<p class="hint">${admin ? 'Admin chỉ xem bảng kê.' : role === 'farm_owner' ? 'Tài khoản chủ trại chỉ được xem bảng kê.' : 'Trại hoặc lứa đã lưu trữ; không thể ghi thu chi.'}</p>`}
       <div class="card"><h3>Các khoản thu chi</h3>${active.length ? table(active, writable) : '<p class="hint">Chưa có khoản thu chi.</p>'}
         ${cancelled.length ? `<details><summary>Lịch sử khoản đã hủy</summary>${table(cancelled, false)}</details>` : ''}
       </div>`;

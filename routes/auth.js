@@ -104,7 +104,7 @@ router.post('/login', rateLimit(60, LOGIN_WINDOW_MS), asyncHandler(async (req, r
     return res.status(403).json({ error: 'Tài khoản của bạn đã bị từ chối' });
   }
   const token = jwt.sign(
-    { id: user.id, username: user.username, role: user.role, farm_id: user.farm_id, token_version: user.token_version },
+    { id: user.id, username: user.username, role: user.role, farm_id: user.farm_id, farm_owner_id: user.farm_owner_id, token_version: user.token_version },
     JWT_SECRET,
     { expiresIn: '8h' }
   );
@@ -116,6 +116,7 @@ router.post('/login', rateLimit(60, LOGIN_WINDOW_MS), asyncHandler(async (req, r
       full_name: user.full_name,
       role: user.role,
       farm_id: user.farm_id,
+      farm_owner_id: user.farm_owner_id,
       can_care: user.can_care,
       can_manage_farm: user.can_manage_farm,
     },
@@ -124,7 +125,7 @@ router.post('/login', rateLimit(60, LOGIN_WINDOW_MS), asyncHandler(async (req, r
 
 router.get('/me', authRequired, asyncHandler(async (req, res) => {
   const user = await db
-    .prepare('SELECT id, username, full_name, role, status, farm_id, can_care, can_manage_farm FROM users WHERE id = ?')
+    .prepare('SELECT id, username, full_name, role, status, farm_id, farm_owner_id, can_care, can_manage_farm FROM users WHERE id = ?')
     .get(req.user.id);
   if (!user) return res.status(404).json({ error: 'Không tìm thấy người dùng' });
   res.json(user);

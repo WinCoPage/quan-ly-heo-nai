@@ -120,3 +120,10 @@ test('admin can view archived data without mutation controls', async () => {
   assert.doesNotMatch(ui.content.innerHTML, /id="ledgerForm"/);
   assert.doesNotMatch(ui.content.innerHTML, /data-edit-ledger/);
 });
+
+test('farm owner can view ledger data without mutation controls', async () => {
+  const ui = await setup('farm_owner');
+  assert.doesNotMatch(ui.calls[0].url, /include_archived=1/);
+  assert.doesNotMatch(ui.content.innerHTML, /id="ledgerForm"/);
+  assert.doesNotMatch(ui.content.innerHTML, /data-edit-ledger|data-cancel-ledger/);
+});

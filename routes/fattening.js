@@ -20,7 +20,7 @@ const {
 } = require('../utils/fattening');
 
 const router = express.Router();
-const ROLES = ['admin', 'market_staff', 'viewer'];
+const ROLES = ['admin', 'market_staff', 'viewer', 'farm_owner'];
 const MUTATORS = ['admin', 'market_staff'];
 router.use(authRequired, requireRole(...ROLES));
 
@@ -43,6 +43,12 @@ async function visibleFarms(req, { activeOnly = true } = {}) {
     return db.prepare(
       `SELECT f.* FROM farms f WHERE f.market_staff_id = ? ${statusFilter} ORDER BY f.name`
     ).all(req.user.id);
+  }
+  if (req.user.role === 'farm_owner') {
+    if (!req.user.farm_owner_id) return [];
+    return db.prepare(
+      `SELECT f.* FROM farms f WHERE f.owner_id = ? ${statusFilter} ORDER BY f.name`
+    ).all(req.user.farm_owner_id);
   }
   return db.prepare(
     `SELECT f.* FROM farms f JOIN farm_feature_permissions p ON p.farm_id = f.id
@@ -674,7 +680,7 @@ router.get('/batches/:id', asyncHandler(async (req, res) => {
   res.json(await batchDetails(batch, { includeFeedStock: true }));
 }));
 
-router.get('/batches/:id/ledger', requireRole('admin', 'market_staff'), asyncHandler(async (req, res) => {
+router.get('/batches/:id/ledger', requireRole('admin', 'market_staff', 'farm_owner'), asyncHandler(async (req, res) => {
   const batch = await requireBatch(req, req.params.id, { activeFarm: false, allowArchived: true });
   const rows = await db.prepare(
     `SELECT l.*, l.entry_date::text AS entry_date, u.full_name AS creator_name, u.username AS creator_username

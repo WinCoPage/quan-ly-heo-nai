@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
   full_name TEXT,
   address TEXT,
   phone TEXT,
-  role TEXT NOT NULL CHECK (role IN ('admin','staff','viewer','market_staff')),
+  role TEXT NOT NULL CHECK (role IN ('admin','staff','viewer','market_staff','farm_owner')),
   status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')) DEFAULT 'pending',
   farm_id INTEGER REFERENCES farms(id) ON DELETE SET NULL,
   can_care BOOLEAN NOT NULL DEFAULT FALSE,
@@ -137,7 +137,7 @@ ALTER TABLE farms ADD COLUMN IF NOT EXISTS archived_by INTEGER;
 
 -- Mở rộng role an toàn, giữ nguyên các tài khoản hiện hữu.
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
-ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'staff', 'viewer', 'market_staff'));
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'staff', 'viewer', 'market_staff', 'farm_owner'));
 
 CREATE TABLE IF NOT EXISTS farm_owners (
   id SERIAL PRIMARY KEY,
@@ -158,6 +158,8 @@ ALTER TABLE farm_owners ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'a
 ALTER TABLE farm_owners ADD COLUMN IF NOT EXISTS archived_at TEXT;
 ALTER TABLE farm_owners ADD COLUMN IF NOT EXISTS archived_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
 
+ALTER TABLE users ADD COLUMN IF NOT EXISTS farm_owner_id INTEGER REFERENCES farm_owners(id) ON DELETE SET NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_farm_owner_id ON users(farm_owner_id) WHERE farm_owner_id IS NOT NULL;
 ALTER TABLE farms ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES farm_owners(id) ON DELETE SET NULL;
 ALTER TABLE farms ADD COLUMN IF NOT EXISTS market_staff_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
 
