@@ -6,6 +6,7 @@ const {
 
 test('fattening batch code combines ddmmyyyy with the barn number without separators', () => {
   assert.equal(fatteningBatchCode('2026-12-03', 'C5', 'Chuồng 5'), '03122026C5');
+  assert.equal(fatteningBatchCode('2026-12-01', 'C4 lương phong', 'Chuồng 4 lương phong'), '01122026C4');
   assert.equal(fatteningBatchCode('03/12/2026', '5', 'Chuồng 5'), '03122026C5');
   assert.throws(() => fatteningBatchCode('2026-12-03', 'C', 'Chuồng'), /Không xác định được số chuồng/);
 });

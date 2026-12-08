@@ -71,6 +71,7 @@ function fixture() {
 test('batch code preview updates to the selected date and numeric barn code', () => {
   const { context } = loadUi(fixture());
   assert.equal(context.fatteningBatchCodePreview('2026-12-03', 'C5', 'Chuồng 5'), '03122026C5');
+  assert.equal(context.fatteningBatchCodePreview('2026-12-01', 'C4 lương phong', 'Chuồng 4 lương phong'), '01122026C4');
   assert.equal(context.fatteningBatchCodePreview('2026-12-03', '', 'Chuồng 5'), '03122026C5');
   assert.equal(context.fatteningBatchCodePreview('', 'C5', 'Chuồng 5'), '');
   assert.equal(context.fatteningBatchCodePreview('2026-12-03', 'C', 'Chuồng'), '');

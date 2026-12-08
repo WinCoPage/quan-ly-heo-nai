@@ -21,7 +21,7 @@ function fatteningTodayIso() {
 function fatteningBatchCodePreview(arrivalDate, barnCode, barnName) {
   const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(arrivalDate || '');
   const barnNumber = [barnCode, barnName]
-    .map((value) => String(value || '').match(/(\d+)$/)?.[1])
+    .map((value) => String(value || '').match(/\d+/)?.[0])
     .find(Boolean);
   if (!date || !barnNumber || Number(barnNumber) <= 0) return '';
   return `${date[3]}${date[2]}${date[1]}C${Number(barnNumber)}`;

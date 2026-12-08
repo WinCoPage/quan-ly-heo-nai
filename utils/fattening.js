@@ -49,7 +49,7 @@ function requiredText(value, label, max = 500) {
 function fatteningBatchCode(arrivalDate, barnCode, barnName) {
   const date = isoDate(arrivalDate, 'Ngày nhập');
   const barnNumber = [barnCode, barnName]
-    .map((value) => String(value || '').match(/(\d+)$/)?.[1])
+    .map((value) => String(value || '').match(/\d+/)?.[0])
     .find(Boolean);
   if (!barnNumber || Number(barnNumber) <= 0) invalid('Không xác định được số chuồng để tạo mã lứa');
   const [year, month, day] = date.split('-');
