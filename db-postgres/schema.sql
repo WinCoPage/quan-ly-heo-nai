@@ -240,6 +240,24 @@ CREATE TABLE IF NOT EXISTS fattening_feed_records (
   cancellation_reason TEXT
 );
 
+CREATE TABLE IF NOT EXISTS fattening_feed_receipts (
+  id SERIAL PRIMARY KEY,
+  farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE RESTRICT,
+  entry_date DATE NOT NULL,
+  bags NUMERIC(14,3) NOT NULL CHECK (bags > 0),
+  bag_weight_kg NUMERIC(8,3) NOT NULL DEFAULT 25 CHECK (bag_weight_kg > 0),
+  brand TEXT,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cancelled')),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT now_utc_text(),
+  updated_at TEXT NOT NULL DEFAULT now_utc_text(),
+  cancelled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  cancelled_at TEXT,
+  cancellation_reason TEXT
+);
+
 CREATE TABLE IF NOT EXISTS fattening_mortalities (
   id SERIAL PRIMARY KEY,
   batch_id INTEGER NOT NULL REFERENCES fattening_batches(id) ON DELETE RESTRICT,
@@ -316,6 +334,7 @@ CREATE INDEX IF NOT EXISTS idx_barns_farm_id_status ON barns(farm_id, status);
 CREATE INDEX IF NOT EXISTS idx_fattening_batches_farm_status_date ON fattening_batches(farm_id, status, arrival_date);
 CREATE INDEX IF NOT EXISTS idx_fattening_sales_batch_date ON fattening_sales(batch_id, sale_date) WHERE status = 'active';
 CREATE INDEX IF NOT EXISTS idx_fattening_feed_batch_date ON fattening_feed_records(batch_id, from_date) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_fattening_feed_receipts_farm_date ON fattening_feed_receipts(farm_id, entry_date, id);
 CREATE INDEX IF NOT EXISTS idx_fattening_mortality_batch_date ON fattening_mortalities(batch_id, death_date) WHERE status = 'active';
 CREATE INDEX IF NOT EXISTS idx_fattening_ledger_batch_date ON fattening_ledger_entries(batch_id, entry_date, id);
 CREATE INDEX IF NOT EXISTS idx_farm_feature_permissions_farm ON farm_feature_permissions(farm_id, feature);

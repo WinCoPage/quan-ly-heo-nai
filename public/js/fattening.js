@@ -55,6 +55,7 @@ function fatteningBatchSummary(batch, summary) {
 }
 
 async function renderFatteningDashboard(container, { role }) {
+  container.classList.add('fattening-dashboard');
   const manager = role === 'admin' || role === 'market_staff';
   const admin = role === 'admin';
   const tabs = [
@@ -511,11 +512,49 @@ async function renderFatteningBatches(container, { role, manager, offset = 0 }) 
   container.querySelectorAll('[data-open-batch]').forEach((button) => button.addEventListener('click', () => openFatteningBatch(container, Number(button.dataset.openBatch), { role, manager })));
 }
 
+function fatteningFeedStockPanel(batch, canManageStock) {
+  const stock = batch.feed_stock || { current: { bags: '0.000', kg: '0.000' }, receipts: [] };
+  const active = stock.receipts.filter((receipt) => receipt.status === 'active');
+  const cancelled = stock.receipts.filter((receipt) => receipt.status === 'cancelled');
+  const stockValue = Number(stock.current.bags);
+  const rows = (items, allowEdit) => items.map((receipt) => `<tr>
+    <td>${safeText(fatteningDate(receipt.entry_date))}</td><td>${safeText(fatteningNumber(receipt.bags))}</td>
+    <td>${safeText(fatteningNumber(receipt.bag_weight_kg))}</td><td>${safeText(receipt.brand || '—')}</td>
+    <td>${safeText(receipt.status === 'cancelled'
+      ? [receipt.note, `Đã hủy: ${receipt.cancellation_reason || ''}`].filter(Boolean).join(' · ')
+      : receipt.note || '—')}</td>
+    <td>${allowEdit ? `<button class="btn-sm" data-edit-feed-receipt="${receipt.id}">Sửa</button> <button class="btn-sm danger" data-cancel-feed-receipt="${receipt.id}">Hủy</button>` : ''}</td>
+  </tr>`).join('');
+  const table = (items, allowEdit) => `<div class="table-wrap"><table><thead><tr><th>Ngày nhập</th><th>Số bao</th><th>Kg/bao</th><th>Thương hiệu</th><th>Ghi chú / Lý do hủy</th><th></th></tr></thead><tbody>${rows(items, allowEdit)}</tbody></table></div>`;
+  return `<section class="fattening-feed-stock">
+    <h4>Tồn kho cám tổng trại · ${safeText(batch.farm_name || '')}</h4>
+    <div class="stats-grid fattening-stock-grid">
+      <div class="stat-card ${stockValue < 0 ? 'fattening-stock-negative' : ''}">
+        <div class="stat-label">Tồn kho hiện tại</div>
+        <div class="stat-value">${safeText(fatteningNumber(stock.current.bags))} bao</div>
+        <div>${safeText(fatteningNumber(stock.current.kg))} kg · tính đến ${safeText(fatteningDate(stock.as_of_date))}</div>
+      </div>
+    </div>
+    ${stockValue < 0 ? '<p class="msg">Tồn kho đang âm. Hãy bổ sung phiếu nhập cám đúng ngày để đối chiếu tổng kho với lượng cám các chuồng đã dùng.</p>' : ''}
+    ${canManageStock ? `<form id="feedReceiptForm" class="form-grid feed-receipt-form">
+      <label>Ngày nhập kho<input name="entry_date" type="date" required></label>
+      <label>Số bao nhập<input name="bags" type="text" inputmode="decimal" required></label>
+      <label>Kg/bao<input name="bag_weight_kg" type="text" inputmode="decimal" value="25" required></label>
+      <label>Thương hiệu<input name="brand" maxlength="120"></label>
+      <label>Ghi chú<input name="note" maxlength="1000"></label>
+      <button class="btn-sm primary" type="submit">Lưu nhập kho</button><button class="btn-sm" type="button" id="cancelFeedReceiptEdit" hidden>Hủy sửa</button>
+    </form>` : ''}
+    <h5>Lịch sử nhập kho cám</h5>${active.length ? table(active, canManageStock) : '<p class="hint">Chưa có phiếu nhập cám tổng kho.</p>'}
+    ${cancelled.length ? `<details><summary>Lịch sử phiếu nhập đã hủy</summary>${table(cancelled, false)}</details>` : ''}
+  </section>`;
+}
+
 async function openFatteningBatch(container, id, { role, manager }) {
   const canManage = manager;
   const batch = await api(`/fattening/batches/${id}`);
   const box = container.querySelector('#batchDetail');
   const summary = batch.summary;
+  const canManageStock = canManage && batch.farm_status === 'active';
   manager = manager && !batch.archived_at && batch.farm_status === 'active';
   const canWrite = manager && batch.status === 'active';
   const cancelled = (item) => item.status === 'cancelled';
@@ -556,14 +595,12 @@ async function openFatteningBatch(container, id, { role, manager }) {
             <label>Tổng kg bán<input name="total_weight_kg" type="text" inputmode="decimal" required></label>
             <label>Ghi chú (ví dụ: heo bệnh, chết)<input name="note" maxlength="1000"></label><button class="btn-sm primary">Lưu đợt bán</button>
           </form>
-          <form id="feedForm"><h4>Ghi lượng cám phát sinh</h4>
-            <label>Từ ngày<input name="from_date" type="date" required></label>
-            <label>Đến ngày<input name="to_date" type="date" required></label>
+          <form id="feedForm"><h4>Ghi lượng cám ăn trong ngày</h4>
+            <label>Ngày ăn<input name="feed_date" type="date" required></label>
             <label>Số bao<input name="bags" type="text" inputmode="decimal" required></label>
             <label>Kg/bao<input name="bag_weight_kg" type="text" inputmode="decimal" value="25"></label>
             <label>Thương hiệu<input name="brand"></label><label>Ghi chú<input name="note"></label>
-            <label><input name="is_summary" type="checkbox" value="true"> Ghi tổng cho cả lứa (chỉ khi chưa có chi tiết)</label>
-            <button class="btn-sm primary">Lưu lượng cám</button>
+            <button class="btn-sm primary">Lưu lượng cám trong ngày</button>
           </form>
         </div>` : ''}
       ${canWrite ? `
@@ -577,7 +614,8 @@ async function openFatteningBatch(container, id, { role, manager }) {
       ${summary.mixed_bag_sizes ? '<p class="msg">Lứa có nhiều quy cách bao cám; cần lưu ý khi so sánh chỉ số Kg/Bao.</p>' : ''}
       <h4>Các đợt bán</h4>${fatteningHistoryTable(batch.sales.filter((item) => !cancelled(item)), 'sale', canWrite)}
       ${batch.sales.some(cancelled) ? `<details><summary>Lịch sử đợt bán đã hủy</summary>${fatteningHistoryTable(batch.sales.filter(cancelled), 'sale', false)}</details>` : ''}
-      <h4>Cám phát sinh</h4>${fatteningHistoryTable(activeFeedRecords, 'feed', canWrite)}
+      ${fatteningFeedStockPanel(batch, canManageStock)}
+      <h4>Cám phát sinh theo lứa</h4>${fatteningHistoryTable(activeFeedRecords, 'feed', canWrite, batch.feed_stock?.daily_balances)}
       ${batch.mortalities.length ? `<details><summary>Ghi nhận chết trước đây</summary><p class="hint">Các bản ghi cũ vẫn được tính vào tồn đàn; đợt bán heo bệnh, chết mới ghi ở mục bán.</p>${fatteningHistoryTable(batch.mortalities, 'death', canWrite)}</details>` : ''}
       <details><summary>Lịch sử đóng/mở</summary><p>Đóng bởi #${safeText(batch.closed_by || '—')} lúc ${safeText(formatTimestamp(batch.closed_at))}</p><p>${safeText(batch.closed_note || '')}</p>
         ${(batch.reopen_logs || []).map((entry) => `<p>Mở lại bởi ${safeText(entry.actor_name || '—')} lúc ${safeText(formatTimestamp(entry.created_at))}: ${safeText(entry.reason)}</p>`).join('')}
@@ -623,7 +661,9 @@ async function openFatteningBatch(container, id, { role, manager }) {
       });
     };
     submitRecord('#saleForm', `/fattening/batches/${id}/sales`);
-    submitRecord('#feedForm', `/fattening/batches/${id}/feed`, (data) => ({ ...data, is_summary: data.is_summary === 'true' }));
+    submitRecord('#feedForm', `/fattening/batches/${id}/feed`, (data) => ({
+      ...data, from_date: data.feed_date, to_date: data.feed_date,
+    }));
     box.querySelector('#closeBatch').addEventListener('click', async () => {
       try {
         await api(`/fattening/batches/${id}/close`, { method: 'POST', body: JSON.stringify({
@@ -642,6 +682,55 @@ async function openFatteningBatch(container, id, { role, manager }) {
       await refreshBatch();
     } catch (error) { alert(error.message); }
   });
+  if (canManageStock) {
+    const form = box.querySelector('#feedReceiptForm');
+    let editingReceiptId = null;
+    const setReceiptForm = (receipt = null) => {
+      editingReceiptId = receipt?.id || null;
+      form.reset();
+      form.elements.namedItem('entry_date').value = receipt ? String(receipt.entry_date).slice(0, 10) : fatteningTodayIso();
+      form.elements.namedItem('bags').value = receipt?.bags || '';
+      form.elements.namedItem('bag_weight_kg').value = receipt?.bag_weight_kg || '25';
+      form.elements.namedItem('brand').value = receipt?.brand || '';
+      form.elements.namedItem('note').value = receipt?.note || '';
+      box.querySelector('#cancelFeedReceiptEdit').hidden = !receipt;
+      form.querySelector('[type="submit"]').textContent = receipt ? 'Cập nhật phiếu nhập' : 'Lưu nhập kho';
+    };
+    setReceiptForm();
+    box.querySelector('#cancelFeedReceiptEdit').addEventListener('click', () => setReceiptForm());
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const submit = form.querySelector('[type="submit"]');
+      const currentReceipt = batch.feed_stock.receipts.find((row) => row.id === editingReceiptId);
+      const data = Object.fromEntries(new FormData(form).entries());
+      if (currentReceipt) data.expected_version = currentReceipt.version;
+      submit.disabled = true;
+      try {
+        await api(currentReceipt ? `/fattening/feed-receipts/${currentReceipt.id}` : `/fattening/farms/${batch.farm_id}/feed-stock`, {
+          method: currentReceipt ? 'PATCH' : 'POST',
+          body: JSON.stringify(data),
+        });
+        await refreshBatch();
+      } catch (error) { alert(error.message); submit.disabled = false; }
+    });
+    box.querySelectorAll('[data-edit-feed-receipt]').forEach((button) => button.addEventListener('click', () => {
+      const receipt = batch.feed_stock.receipts.find((row) => row.id === Number(button.dataset.editFeedReceipt));
+      if (receipt) setReceiptForm(receipt);
+    }));
+    box.querySelectorAll('[data-cancel-feed-receipt]').forEach((button) => button.addEventListener('click', async () => {
+      const receipt = batch.feed_stock.receipts.find((row) => row.id === Number(button.dataset.cancelFeedReceipt));
+      if (!receipt) return;
+      const reason = prompt('Lý do hủy phiếu nhập cám:');
+      if (!reason) return;
+      button.disabled = true;
+      try {
+        await api(`/fattening/feed-receipts/${receipt.id}/cancel`, {
+          method: 'POST', body: JSON.stringify({ reason, expected_version: receipt.version }),
+        });
+        await refreshBatch();
+      } catch (error) { alert(error.message); button.disabled = false; }
+    }));
+  }
   box.querySelectorAll('[data-cancel-record]').forEach((button) => button.addEventListener('click', async () => {
     const reason = prompt('Lý do hủy bản ghi:');
     if (!reason) return;
@@ -673,19 +762,24 @@ async function openFatteningBatch(container, id, { role, manager }) {
   }));
 }
 
-function fatteningHistoryTable(rows, type, allowCancel) {
+function fatteningHistoryTable(rows, type, allowCancel, feedStockByDate = {}) {
   const activeRows = rows || [];
   if (!activeRows.length) return '<p class="hint">Chưa có bản ghi.</p>';
   const header = type === 'sale' ? '<th>Ngày bán</th><th>Số con</th><th>Tổng kg</th>' :
-    type === 'feed' ? '<th>Từ ngày</th><th>Đến ngày</th><th>Số bao</th><th>Kg/bao</th><th>Thương hiệu</th>' :
+    type === 'feed' ? '<th>Từ ngày</th><th>Đến ngày</th><th>Số bao</th><th>Kg/bao</th><th>Thương hiệu</th><th>Tồn kho cám tổng trại</th>' :
       '<th>Ngày chết</th><th>Số con</th>';
-  return `<div class="table-wrap"><table><thead><tr>${header}<th>Ghi chú/Trạng thái</th>${allowCancel ? '<th></th>' : ''}</tr></thead><tbody>
+  const noteHeader = type === 'feed' ? '' : '<th>Ghi chú/Trạng thái</th>';
+  return `<div class="table-wrap"><table><thead><tr>${header}${noteHeader}${allowCancel ? '<th></th>' : ''}</tr></thead><tbody>
     ${activeRows.map((row) => {
       const values = type === 'sale' ? [fatteningDate(row.sale_date), row.pig_count, fatteningNumber(row.total_weight_kg)] :
         type === 'feed' ? [fatteningDate(row.from_date), fatteningDate(row.to_date), fatteningNumber(row.bags), fatteningNumber(row.bag_weight_kg), row.brand || ''] :
           [fatteningDate(row.death_date), row.pig_count];
+      const stock = type === 'feed' ? feedStockByDate[String(row.from_date).slice(0, 10)] : null;
+      const balanceCell = type === 'feed'
+        ? `<td class="${stock && Number(stock.bags) < 0 ? 'fattening-stock-cell-negative' : ''}">${stock ? `${safeText(fatteningNumber(stock.bags))} bao (${safeText(fatteningNumber(stock.kg))} kg)` : '—'}</td>`
+        : '';
       return `<tr class="${row.status === 'cancelled' ? 'cancelled-row' : ''}">${values.map((value) => `<td>${safeText(value)}</td>`).join('')}
-        <td>${safeText(row.status === 'cancelled' ? `Đã hủy: ${row.cancellation_reason || ''}` : row.note || '')}</td>
+        ${balanceCell}${noteHeader ? `<td>${safeText(row.status === 'cancelled' ? `Đã hủy: ${row.cancellation_reason || ''}` : row.note || '')}</td>` : ''}
         ${allowCancel && row.status === 'active' ? `<td>${type === 'sale' ? `<button class="btn-sm" data-edit-sale="${row.id}" data-version="${row.version}">Sửa</button>` : ''} <button class="btn-sm danger" data-cancel-record="${type}" data-id="${row.id}" data-version="${row.version}">Hủy</button></td>` : allowCancel ? '<td></td>' : ''}</tr>`;
     }).join('')}
   </tbody></table></div>`;

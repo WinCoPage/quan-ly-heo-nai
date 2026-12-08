@@ -92,6 +92,53 @@ function validateStockTimeline(initialCount, events) {
   return remaining;
 }
 
+function calculateFeedStock(receipts, consumptions, asOfDate) {
+  const events = new Map();
+  const addEvent = (date, bags, bagWeight, direction) => {
+    const key = dateOnly(date);
+    if (!key) return;
+    const event = events.get(key) || { bags: 0n, kg: 0n };
+    const scaledBags = scaled(bags) * BigInt(direction);
+    event.bags += scaledBags;
+    const kg = (scaled(bags) * scaled(bagWeight) + 500n) / 1000n;
+    event.kg += kg * BigInt(direction);
+    events.set(key, event);
+  };
+  for (const receipt of receipts) {
+    if (receipt.status === 'cancelled') continue;
+    addEvent(receipt.entry_date, receipt.bags, receipt.bag_weight_kg || 25, 1);
+  }
+  for (const consumption of consumptions) {
+    if (consumption.status === 'cancelled') continue;
+    addEvent(consumption.from_date, consumption.bags, consumption.bag_weight_kg || 25, -1);
+  }
+
+  let bags = 0n;
+  let kg = 0n;
+  const dailyBalances = {};
+  const dates = [...events.keys()].sort();
+  for (const date of dates) {
+    const event = events.get(date);
+    bags += event.bags;
+    kg += event.kg;
+    dailyBalances[date] = { bags: formatScaled(bags), kg: formatScaled(kg) };
+  }
+
+  bags = 0n;
+  kg = 0n;
+  for (const date of dates) {
+    if (date > asOfDate) break;
+    const event = events.get(date);
+    bags += event.bags;
+    kg += event.kg;
+  }
+  return {
+    as_of_date: asOfDate,
+    current: { bags: formatScaled(bags), kg: formatScaled(kg) },
+    daily_balances: dailyBalances,
+  };
+}
+
 function summarizeBatch(batch, sales, feedRecords, mortalities) {
   sales = sales.filter((row) => row.status == null || row.status === 'active');
   feedRecords = feedRecords.filter((row) => row.status == null || row.status === 'active');
@@ -145,5 +192,6 @@ module.exports = {
   scaled,
   formatScaled,
   validateStockTimeline,
+  calculateFeedStock,
   summarizeBatch,
 };

@@ -1,6 +1,31 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isoDate, decimal, summarizeBatch, validateStockTimeline } = require('../utils/fattening');
+const { isoDate, decimal, calculateFeedStock, summarizeBatch, validateStockTimeline } = require('../utils/fattening');
+
+test('farm feed stock subtracts daily consumption from receipts across batches', () => {
+  const result = calculateFeedStock([
+    { entry_date: '2026-08-11', bags: '100', bag_weight_kg: '25', status: 'active' },
+    { entry_date: '2026-08-12', bags: '20', bag_weight_kg: '25', status: 'active' },
+    { entry_date: '2026-08-12', bags: '500', bag_weight_kg: '25', status: 'cancelled' },
+  ], [
+    { from_date: '2026-08-11', to_date: '2026-08-12', bags: '20', bag_weight_kg: '25', status: 'active' },
+    { from_date: '2026-08-11', bags: '30', bag_weight_kg: '25', status: 'active' },
+    { from_date: '2026-08-12', bags: '25', bag_weight_kg: '25', status: 'active' },
+    { from_date: '2026-08-12', bags: '100', bag_weight_kg: '25', status: 'cancelled' },
+  ], '2026-08-12');
+  assert.deepEqual(result.daily_balances['2026-08-11'], { bags: '50.000', kg: '1250.000' });
+  assert.deepEqual(result.daily_balances['2026-08-12'], { bags: '45.000', kg: '1125.000' });
+  assert.deepEqual(result.current, { bags: '45.000', kg: '1125.000' });
+});
+
+test('farm feed stock allows negative history and converts mixed bag weights to kilograms', () => {
+  const result = calculateFeedStock([
+    { entry_date: '2026-08-11', bags: '5', bag_weight_kg: '20', status: 'active' },
+  ], [
+    { from_date: '2026-08-11', bags: '6.5', bag_weight_kg: '25', status: 'active' },
+  ], '2026-08-11');
+  assert.deepEqual(result.current, { bags: '-1.500', kg: '-62.500' });
+});
 
 test('standard closed-lot figures use total sold weight and total feed bags', () => {
   const result = summarizeBatch({

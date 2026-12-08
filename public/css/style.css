@@ -251,11 +251,73 @@ table th { background: #eef4ee; position: sticky; top: 0; }
 .fattening-summary-counts { margin: 12px 0; }
 .fattening-summary-notes { margin: 12px 0; padding: 10px 12px; border-left: 4px solid #e6a700; background: #fff9db; }
 .fattening-summary-notes ul { margin: 6px 0 0; padding-left: 20px; }
+.fattening-feed-stock { margin: 18px 0; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: #fbfdfb; }
+.fattening-stock-grid { grid-template-columns: minmax(220px, 320px); margin-bottom: 12px; }
+.fattening-stock-negative { border-color: var(--danger); background: #fff3f1; }
+.fattening-stock-negative .stat-value, .fattening-stock-cell-negative { color: var(--danger); }
+.feed-receipt-form { margin: 12px 0; align-items: end; }
+.fattening-dashboard {
+  --fattening-heading: #183b2b;
+  font-family: Inter, "Segoe UI", Roboto, Arial, sans-serif;
+}
+.fattening-dashboard .card > h3,
+.fattening-dashboard #batchDetail > .card > .toolbar h3 {
+  margin: 0 0 16px;
+  color: var(--fattening-heading);
+  font-size: clamp(1.2rem, 2vw, 1.45rem);
+  font-weight: 800;
+  letter-spacing: 0.045em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+.fattening-dashboard #batchDetail h4 {
+  margin: 24px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid #e6eee8;
+  color: var(--fattening-heading);
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.035em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+.fattening-dashboard #batchDetail h5 {
+  margin: 18px 0 10px;
+  color: #355a45;
+  font-size: 0.95rem;
+  font-weight: 750;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+}
+.fattening-dashboard .fattening-tabs button {
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+}
+.fattening-dashboard .form-grid label {
+  color: #334b3c;
+  font-size: 0.9rem;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.fattening-dashboard table th {
+  color: #244b34;
+  font-weight: 750;
+}
+.fattening-dashboard .stat-label {
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+.fattening-dashboard .stat-value {
+  line-height: 1.25;
+}
 @media (max-width: 640px) {
   .fattening-tabs { gap: 2px; }
   .fattening-tabs button { white-space: nowrap; padding: 8px; }
   .form-grid { grid-template-columns: 1fr; }
   .transaction-forms { grid-template-columns: 1fr; }
+  .fattening-stock-grid { grid-template-columns: 1fr; }
+  .fattening-dashboard #batchDetail h4 { margin-top: 20px; font-size: 0.98rem; }
 }
 .modal-actions { margin-top: 16px; display: flex; justify-content: flex-end; gap: 10px; }
 

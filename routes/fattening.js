@@ -14,6 +14,7 @@ const {
   requiredText,
   optionalText,
   scaled,
+  calculateFeedStock,
   validateStockTimeline,
   summarizeBatch,
 } = require('../utils/fattening');
@@ -94,12 +95,40 @@ async function transactionRows(batchId) {
   return { sales, feeds, mortalities };
 }
 
-async function batchDetails(batch) {
+function todayVNDate() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+async function farmFeedStock(farmId) {
+  const [receipts, consumptions] = await Promise.all([
+    db.prepare(
+      `SELECT r.*, r.entry_date::text AS entry_date,
+              u.full_name AS creator_name, u.username AS creator_username
+       FROM fattening_feed_receipts r LEFT JOIN users u ON u.id = r.created_by
+       WHERE r.farm_id = ? ORDER BY r.entry_date DESC, r.id DESC`
+    ).all(farmId),
+    db.prepare(
+      `SELECT fr.from_date::text AS from_date, fr.bags, fr.bag_weight_kg, fr.status
+       FROM fattening_feed_records fr JOIN fattening_batches b ON b.id = fr.batch_id
+       WHERE b.farm_id = ?`
+    ).all(farmId),
+  ]);
+  return {
+    ...calculateFeedStock(receipts, consumptions, todayVNDate()),
+    receipts: receipts.map((receipt) => ({ ...receipt, bags: String(receipt.bags), bag_weight_kg: String(receipt.bag_weight_kg) })),
+  };
+}
+
+async function batchDetails(batch, { includeFeedStock = false } = {}) {
   const { sales, feeds, mortalities } = await transactionRows(batch.id);
   const reopenLogs = await db.prepare(
     'SELECT reason, actor_name, created_at FROM fattening_reopen_logs WHERE batch_id = ? ORDER BY created_at DESC, id DESC'
   ).all(batch.id);
-  return {
+  const result = {
     ...batch,
     sales,
     feed_records: feeds,
@@ -107,6 +136,8 @@ async function batchDetails(batch) {
     reopen_logs: reopenLogs,
     summary: summarizeBatch(batch, sales, feeds, mortalities),
   };
+  if (includeFeedStock) result.feed_stock = await farmFeedStock(batch.farm_id);
+  return result;
 }
 
 async function assertVersion(table, id, expectedVersion, label, lock = false) {
@@ -448,6 +479,87 @@ router.patch('/farms/:id', requireRole(...MUTATORS), transactional(async (req, r
   res.json(updated);
 }));
 
+async function lockActiveFarmForFeedStock(req, farmId) {
+  const id = positiveId(farmId, 'Trại');
+  await requireFarm(req, id, { active: false });
+  const farm = await db.prepare('SELECT * FROM farms WHERE id = ? FOR UPDATE').get(id);
+  if (!farm) invalid('Không tìm thấy trại', 404);
+  if (farm.status !== 'active') invalid('Trại đã lưu trữ, không thể ghi nhập cám', 409);
+  return farm;
+}
+
+async function lockFeedReceipt(req, receiptId) {
+  const id = positiveId(receiptId, 'Phiếu nhập cám');
+  const receipt = await db.prepare('SELECT * FROM fattening_feed_receipts WHERE id = ? FOR UPDATE').get(id);
+  if (!receipt || receipt.status !== 'active') invalid('Không tìm thấy phiếu nhập cám còn hiệu lực', 404);
+  await lockActiveFarmForFeedStock(req, receipt.farm_id);
+  await assertVersion('fattening_feed_receipts', id, req.body.expected_version, 'Phiếu nhập cám');
+  return { id, receipt };
+}
+
+function feedReceiptValues(body, previous = null) {
+  const date = body.entry_date === undefined
+    ? dateOnly(previous?.entry_date)
+    : isoDate(body.entry_date, 'Ngày nhập cám');
+  const bags = body.bags === undefined
+    ? decimal(previous?.bags, 'Số bao cám')
+    : decimal(body.bags, 'Số bao cám');
+  const bagWeight = body.bag_weight_kg === undefined
+    ? (previous?.bag_weight_kg == null ? '25' : decimal(previous.bag_weight_kg, 'Kg mỗi bao'))
+    : body.bag_weight_kg === ''
+      ? '25'
+      : decimal(body.bag_weight_kg, 'Kg mỗi bao');
+  const brand = body.brand === undefined
+    ? (previous?.brand ?? null)
+    : optionalText(body.brand, 'Thương hiệu', 120);
+  const note = body.note === undefined
+    ? (previous?.note ?? null)
+    : optionalText(body.note, 'Ghi chú', 1000);
+  return { date, bags, bagWeight, brand, note };
+}
+
+router.post('/farms/:farmId/feed-stock', requireRole(...MUTATORS), transactional(async (req, res) => {
+  const farm = await lockActiveFarmForFeedStock(req, req.params.farmId);
+  const { date, bags, bagWeight, brand, note } = feedReceiptValues(req.body);
+  const inserted = await db.prepare(
+    `INSERT INTO fattening_feed_receipts
+       (farm_id, entry_date, bags, bag_weight_kg, brand, note, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`
+  ).run(farm.id, date, bags, bagWeight, brand, note, req.user.id);
+  const receipt = await db.prepare(
+    'SELECT *, entry_date::text AS entry_date FROM fattening_feed_receipts WHERE id = ?'
+  ).get(inserted.lastInsertRowid);
+  await recordAudit(db, req.user, 'fattening_feed_receipt', receipt.id, 'create', null, receipt);
+  res.status(201).json(receipt);
+}));
+
+router.patch('/feed-receipts/:id', requireRole(...MUTATORS), transactional(async (req, res) => {
+  const { id, receipt } = await lockFeedReceipt(req, req.params.id);
+  const { date, bags, bagWeight, brand, note } = feedReceiptValues(req.body, receipt);
+  const updated = await db.prepare(
+    `UPDATE fattening_feed_receipts
+     SET entry_date = ?, bags = ?, bag_weight_kg = ?, brand = ?, note = ?,
+         version = version + 1, updated_at = now_utc_text()
+     WHERE id = ? RETURNING *`
+  ).run(date, bags, bagWeight, brand, note, id);
+  const current = { ...updated.rows[0], entry_date: dateOnly(updated.rows[0].entry_date) };
+  await recordAudit(db, req.user, 'fattening_feed_receipt', id, 'update', receipt, current);
+  res.json(current);
+}));
+
+router.post('/feed-receipts/:id/cancel', requireRole(...MUTATORS), transactional(async (req, res) => {
+  const { id, receipt } = await lockFeedReceipt(req, req.params.id);
+  const reason = requiredText(req.body.reason, 'Lý do hủy', 1000);
+  const updated = await db.prepare(
+    `UPDATE fattening_feed_receipts
+     SET status = 'cancelled', cancellation_reason = ?, cancelled_by = ?, cancelled_at = now_utc_text(),
+         version = version + 1, updated_at = now_utc_text()
+     WHERE id = ? RETURNING *`
+  ).run(reason, req.user.id, id);
+  await recordAudit(db, req.user, 'fattening_feed_receipt', id, 'cancel', receipt, updated.rows[0]);
+  res.json({ ...updated.rows[0], entry_date: dateOnly(updated.rows[0].entry_date) });
+}));
+
 router.get('/farms/:farmId/barns', asyncHandler(async (req, res) => {
   await requireFarm(req, req.params.farmId, { active: false });
   const includeArchived = isAdmin(req) && req.query.include_archived === '1';
@@ -559,7 +671,7 @@ router.post('/batches', requireRole(...MUTATORS), transactional(async (req, res)
 
 router.get('/batches/:id', asyncHandler(async (req, res) => {
   const batch = await requireBatch(req, req.params.id, { activeFarm: false, allowArchived: true });
-  res.json(await batchDetails(batch));
+  res.json(await batchDetails(batch, { includeFeedStock: true }));
 }));
 
 router.get('/batches/:id/ledger', requireRole('admin', 'market_staff'), asyncHandler(async (req, res) => {
@@ -818,6 +930,7 @@ router.post('/batches/:id/feed', requireRole(...MUTATORS), transactional(async (
   const from = isoDate(req.body.from_date, 'Từ ngày');
   const to = isoDate(req.body.to_date, 'Đến ngày');
   if (from < dateOnly(batch.arrival_date) || to < from) invalid('Khoảng ngày cám không hợp lệ');
+  if (from !== to) invalid('Lượng cám phát sinh cần ghi theo từng ngày riêng');
   const bags = decimal(req.body.bags, 'Số bao cám');
   const bagWeight = req.body.bag_weight_kg == null || req.body.bag_weight_kg === '' ? '25' : decimal(req.body.bag_weight_kg, 'Kg mỗi bao');
   const isSummary = req.body.is_summary === true;

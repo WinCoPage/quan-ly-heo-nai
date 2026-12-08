@@ -47,6 +47,15 @@ function fixture() {
       { from_date: '2026-11-13', to_date: '2026-12-05', bags: '681', bag_weight_kg: '25', brand: 'Gowin', note: '', status: 'active' },
       { from_date: '2026-11-13', to_date: '2026-12-05', bags: '746', bag_weight_kg: '25', brand: 'Gowin', note: 'nhầm', cancellation_reason: 'Ghi sai', status: 'cancelled' },
     ],
+    feed_stock: {
+      as_of_date: '2026-12-08',
+      current: { bags: '50.000', kg: '1250.000' },
+      daily_balances: { '2026-11-13': { bags: '50.000', kg: '1250.000' } },
+      receipts: [{
+        id: 4, entry_date: '2026-11-13', bags: '100.000', bag_weight_kg: '25.000',
+        status: 'active', version: 1, brand: 'Gowin',
+      }],
+    },
     mortalities: [],
     reopen_logs: [],
     summary: {
@@ -82,6 +91,25 @@ test('batch detail entirely hides cancelled feed records but keeps active feed e
   await context.openFatteningBatch({ querySelector: () => box }, batch.id, { role: 'viewer', manager: false });
   assert.match(box.innerHTML, /TỔNG TRỌNG LƯỢNG TĂNG TRƯỞNG/);
   assert.match(box.innerHTML, /Gowin/);
+  assert.match(box.innerHTML, /Tồn kho cám tổng trại/);
+  assert.match(box.innerHTML, /50 bao \(1\.250 kg\)/);
   assert.doesNotMatch(box.innerHTML, /746/);
   assert.doesNotMatch(box.innerHTML, /Ghi sai|nhầm/);
+});
+
+test('farm stock entry uses a 25 kg default and consumption table replaces note with stock', () => {
+  const { context } = loadUi(fixture());
+  const panel = context.fatteningFeedStockPanel(fixture(), true);
+  assert.match(panel, /name="bag_weight_kg"[^>]*value="25"/);
+  assert.match(panel, /Lưu nhập kho/);
+  const table = context.fatteningHistoryTable(
+    [{ from_date: '2026-11-13', to_date: '2026-12-05', bags: '681', bag_weight_kg: '25', brand: 'Gowin', note: 'old note', status: 'active' }],
+    'feed',
+    false,
+    { '2026-11-13': { bags: '50.000', kg: '1250.000' } }
+  );
+  assert.match(table, /Tồn kho cám tổng trại/);
+  assert.match(table, /50 bao \(1\.250 kg\)/);
+  assert.doesNotMatch(table, /Ghi chú\/Trạng thái/);
+  assert.doesNotMatch(table, /old note/);
 });

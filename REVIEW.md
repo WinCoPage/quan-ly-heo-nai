@@ -110,3 +110,18 @@ Trước khi cập nhật Render: sao lưu và kiểm tra khả năng khôi ph�
 - Ghi chú có nội dung ở các đợt bán đang hiệu lực, gồm trường hợp heo bệnh/chết, được nhắc lại ngay trong phần tóm tắt. Bản ghi bán đã hủy không xuất hiện trong phần này.
 - Ẩn hoàn toàn các bản ghi cám đã hủy khỏi chi tiết lứa; tổng cám tiếp tục chỉ tính bản ghi đang hiệu lực.
 - Kiểm tra giao diện và phép tính bằng `tests/fattening-batch-summary-ui.test.js` và `tests/fattening.test.js`.
+
+## Theo dõi nhập kho cám Heo gột
+
+- Thêm phiếu nhập cám ở cấp trại, mặc định 25 kg/bao; nhân viên thị trường phụ trách trại và admin có thể thêm, sửa hoặc hủy phiếu. Mỗi thay đổi có kiểm tra version và audit.
+- Lượng ăn cám được nhập theo từng ngày trên lứa/chuồng; các bản ghi lịch sử có khoảng ngày được tính vào ngày bắt đầu khoảng đó, theo yêu cầu nghiệp vụ.
+- Tồn tổng trại tính bằng tổng phiếu nhập còn hiệu lực trừ lượng cám ăn ở tất cả lứa, gồm lứa đã đóng/lưu trữ. Tồn âm được hiển thị rõ và không chặn nhập liệu để nhân viên có thể đối chiếu, bổ sung nhập kho lịch sử.
+- Chi tiết cám thay cột “Ghi chú/Trạng thái” bằng tồn kho tổng trại sau các phát sinh trong ngày. Bản ghi nhập đã hủy không tính số dư; các bản ghi cám đã hủy vẫn ẩn khỏi chi tiết.
+- Migration tự chạy khi ứng dụng khởi động; bảng phiếu nhập được đưa vào bản sao lưu PostgreSQL JSON.
+- Kiểm tra bằng các bài kiểm thử tính tồn, giao diện và API trên PostgreSQL cô lập; migration tạo bảng mới chạy lặp hai lần thành công.
+
+## Cải thiện kiểu chữ phân hệ Heo gột
+
+- Chuẩn hóa tiêu đề các thẻ và khu vực chi tiết lứa bằng kiểu chữ sans-serif chuyên nghiệp, chữ in hoa, đậm hơn và phân cấp cỡ chữ rõ ràng.
+- Tăng độ dễ đọc của nhãn biểu mẫu, tiêu đề bảng, thẻ chỉ số và tab; bổ sung khoảng cách/đường phân cách và điều chỉnh trên màn hình nhỏ.
+- CSS chỉ áp dụng trong phân hệ Heo gột, không ảnh hưởng các màn hình khác.
