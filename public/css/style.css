@@ -242,6 +242,15 @@ table th { background: #eef4ee; position: sticky; top: 0; }
 .close-batch-form { display: grid; gap: 10px; margin: 16px 0; max-width: 640px; }
 .close-batch-form input:not([type="checkbox"]) { display: block; width: 100%; padding: 7px 8px; border: 1px solid var(--border); border-radius: 6px; }
 .cancelled-row { color: #777; text-decoration: line-through; }
+.fattening-summary-table { min-width: 700px; text-align: center; }
+.fattening-summary-table th, .fattening-summary-table td { text-align: center; white-space: normal; }
+.fattening-summary-table thead th { background: #fff; }
+.fattening-summary-table tbody th { background: #f7f8f6; }
+.fattening-summary-total th, .fattening-summary-total td { font-weight: 700; }
+.fattening-summary-growth td { background: #fff200; color: #ad3b17; font-weight: 700; }
+.fattening-summary-counts { margin: 12px 0; }
+.fattening-summary-notes { margin: 12px 0; padding: 10px 12px; border-left: 4px solid #e6a700; background: #fff9db; }
+.fattening-summary-notes ul { margin: 6px 0 0; padding-left: 20px; }
 @media (max-width: 640px) {
   .fattening-tabs { gap: 2px; }
   .fattening-tabs button { white-space: nowrap; padding: 8px; }

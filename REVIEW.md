@@ -103,3 +103,10 @@ Trước khi cập nhật Render: sao lưu và kiểm tra khả năng khôi ph�
 - Xóa vĩnh viễn lứa cũng xóa các khoản thu chi của lứa; audit và bản sao lưu được giữ. Bản sao lưu JSON bao gồm bảng thu chi.
 - Schema được tạo tự động khi ứng dụng khởi động; cần sao lưu database trước khi triển khai.
 - Kiểm thử API và giao diện liên quan trên PostgreSQL cục bộ biệt lập: 18 kiểm tra đạt, bao gồm quyền, dữ liệu, lịch sử, xóa lứa và phục hồi khi lỗi audit. Migration được chạy hai lần để kiểm tra tính idempotent.
+
+## Cập nhật giao diện tóm tắt chi tiết lứa — 08/12/2026
+
+- Thay phần tóm tắt dạng dòng chữ bằng bảng tổng quan ngày vào, số con, trọng lượng tại trại, ngày bán, tổng trọng lượng bán và cám; hiển thị công thức tăng trọng theo kg/bao.
+- Ghi chú có nội dung ở các đợt bán đang hiệu lực, gồm trường hợp heo bệnh/chết, được nhắc lại ngay trong phần tóm tắt. Bản ghi bán đã hủy không xuất hiện trong phần này.
+- Ẩn hoàn toàn các bản ghi cám đã hủy khỏi chi tiết lứa; tổng cám tiếp tục chỉ tính bản ghi đang hiệu lực.
+- Kiểm tra giao diện và phép tính bằng `tests/fattening-batch-summary-ui.test.js` và `tests/fattening.test.js`.

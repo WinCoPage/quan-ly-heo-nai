@@ -18,6 +18,42 @@ function fatteningTodayIso() {
   return todayVN().toISOString().slice(0, 10);
 }
 
+function fatteningBatchSummary(batch, summary) {
+  const activeSales = (batch.sales || []).filter((item) => item.status !== 'cancelled');
+  const saleDates = activeSales.map((item) => String(item.sale_date || '').slice(0, 10)).filter(Boolean).sort();
+  const salePeriod = saleDates.length
+    ? `${fatteningDate(saleDates[0])}${saleDates[0] === saleDates[saleDates.length - 1] ? '' : `–${fatteningDate(saleDates[saleDates.length - 1])}`}`
+    : '—';
+  const growthValue = summary.metrics_status === 'ready'
+    ? fatteningNumber(summary.net_growth_kg)
+    : summary.metrics_status === 'unclosed' ? 'Chưa chốt' : 'Chưa đủ dữ liệu';
+  const growth = summary.metrics_status === 'ready' ? `${growthValue} kg` : growthValue;
+  const growthPerBag = summary.metrics_status === 'ready'
+    ? fatteningNumber(summary.kg_per_bag)
+    : summary.metrics_status === 'unclosed' ? 'Chưa chốt' : 'Chưa đủ dữ liệu';
+  const feedBags = fatteningNumber(summary.feed_bags);
+  const growthFormula = summary.metrics_status === 'ready'
+    ? `TỔNG TRỌNG LƯỢNG TĂNG TRƯỞNG ⇒ ${growthValue} kg : ${feedBags} bao = ${growthPerBag} kg/bao`
+    : `TỔNG TRỌNG LƯỢNG TĂNG TRƯỞNG: ${growthValue} · Kg/bao: ${growthPerBag}`;
+  const notes = activeSales.filter((item) => String(item.note || '').trim());
+  return `<div class="table-wrap fattening-summary-wrap"><table class="fattening-summary-table">
+    <thead><tr><th></th><th>Ngày</th><th>Sản phẩm</th><th>Số lượng (con)</th><th>Trọng lượng (kg)</th><th>Tổng cám (bao)</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">VÀO LỢN</th><td>${safeText(fatteningDate(batch.arrival_date))}</td><td>Heo thịt</td>
+        <td>${safeText(summary.initial_count)}</td><td>${safeText(fatteningNumber(summary.farm_weight_kg))}</td>
+        <td rowspan="2">${safeText(feedBags)} bao<br><small>(${safeText(fatteningNumber(summary.feed_kg))} kg)</small></td></tr>
+      <tr><th scope="row">BÁN LỢN</th><td>${safeText(salePeriod)}</td><td>Heo thịt</td>
+        <td>${safeText(summary.sold_count)}</td><td>${safeText(fatteningNumber(summary.total_sold_weight_kg))}</td></tr>
+      <tr class="fattening-summary-total"><th colspan="4">TỔNG TRỌNG LƯỢNG TĂNG</th>
+        <td colspan="2">${safeText(growth)}</td></tr>
+      <tr class="fattening-summary-growth"><td colspan="6"><strong>${safeText(growthFormula)}</strong></td></tr>
+    </tbody>
+  </table></div>
+  <p class="fattening-summary-counts">Số nhập: ${safeText(summary.initial_count)} · Đã bán: ${safeText(summary.sold_count)} · Chết: ${safeText(summary.dead_count)} · Còn: ${safeText(summary.remaining_count)}</p>
+  ${notes.length ? `<div class="fattening-summary-notes"><strong>Ghi chú các đợt bán (bao gồm heo bệnh, chết)</strong><ul>${notes.map((item) => `<li>${safeText(fatteningDate(item.sale_date))}: ${safeText(item.note)}</li>`).join('')}</ul></div>` : ''}
+  ${summary.includes_mortality ? '<p class="hint">Số heo chết ở trên gồm các bản ghi chết cũ; ghi nhận heo bệnh/chết mới được thể hiện trong ghi chú đợt bán.</p>' : ''}`;
+}
+
 async function renderFatteningDashboard(container, { role }) {
   const manager = role === 'admin' || role === 'market_staff';
   const admin = role === 'admin';
@@ -483,6 +519,7 @@ async function openFatteningBatch(container, id, { role, manager }) {
   manager = manager && !batch.archived_at && batch.farm_status === 'active';
   const canWrite = manager && batch.status === 'active';
   const cancelled = (item) => item.status === 'cancelled';
+  const activeFeedRecords = batch.feed_records.filter((item) => !cancelled(item));
   const refreshBatch = async () => {
     await renderFatteningBatches(container, { role, manager: canManage, offset: Number(container.dataset.batchOffset || 0) });
     await openFatteningBatch(container, id, { role, manager: canManage });
@@ -536,15 +573,11 @@ async function openFatteningBatch(container, id, { role, manager }) {
           <button id="closeBatch" class="btn-sm primary">Đóng lứa</button>
         </div>` : ''}
       ${role === 'admin' && manager && batch.status === 'closed' ? `<button id="reopenBatch" class="btn-sm">Mở lại lứa</button>` : ''}
-      <h4>Tóm tắt</h4><p>Số nhập: ${safeText(summary.initial_count)} · Đã bán: ${safeText(summary.sold_count)} · Chết: ${safeText(summary.dead_count)} · Còn: ${safeText(summary.remaining_count)}</p>
-      <p>Tổng kg bán: ${safeText(fatteningNumber(summary.total_sold_weight_kg))} · Tổng cám: ${safeText(fatteningNumber(summary.feed_bags))} bao (${safeText(fatteningNumber(summary.feed_kg))} kg)</p>
-      <p>Tăng trọng ròng: ${safeText(summary.metrics_status === 'ready' ? fatteningNumber(summary.net_growth_kg) + ' kg' : summary.metrics_status === 'unclosed' ? 'Chưa chốt' : 'Chưa đủ dữ liệu')}
-      · Kg/Bao: ${safeText(summary.metrics_status === 'ready' ? fatteningNumber(summary.kg_per_bag) : summary.metrics_status === 'unclosed' ? 'Chưa chốt' : 'Chưa đủ dữ liệu')}</p>
-      ${summary.includes_mortality ? '<p class="hint">Chỉ số tăng trọng ròng có bao gồm ảnh hưởng hao hụt đàn.</p>' : ''}
+      <h4>Tóm tắt</h4>${fatteningBatchSummary(batch, summary)}
       ${summary.mixed_bag_sizes ? '<p class="msg">Lứa có nhiều quy cách bao cám; cần lưu ý khi so sánh chỉ số Kg/Bao.</p>' : ''}
       <h4>Các đợt bán</h4>${fatteningHistoryTable(batch.sales.filter((item) => !cancelled(item)), 'sale', canWrite)}
       ${batch.sales.some(cancelled) ? `<details><summary>Lịch sử đợt bán đã hủy</summary>${fatteningHistoryTable(batch.sales.filter(cancelled), 'sale', false)}</details>` : ''}
-      <h4>Cám phát sinh</h4>${fatteningHistoryTable(batch.feed_records, 'feed', canWrite)}
+      <h4>Cám phát sinh</h4>${fatteningHistoryTable(activeFeedRecords, 'feed', canWrite)}
       ${batch.mortalities.length ? `<details><summary>Ghi nhận chết trước đây</summary><p class="hint">Các bản ghi cũ vẫn được tính vào tồn đàn; đợt bán heo bệnh, chết mới ghi ở mục bán.</p>${fatteningHistoryTable(batch.mortalities, 'death', canWrite)}</details>` : ''}
       <details><summary>Lịch sử đóng/mở</summary><p>Đóng bởi #${safeText(batch.closed_by || '—')} lúc ${safeText(formatTimestamp(batch.closed_at))}</p><p>${safeText(batch.closed_note || '')}</p>
         ${(batch.reopen_logs || []).map((entry) => `<p>Mở lại bởi ${safeText(entry.actor_name || '—')} lúc ${safeText(formatTimestamp(entry.created_at))}: ${safeText(entry.reason)}</p>`).join('')}
