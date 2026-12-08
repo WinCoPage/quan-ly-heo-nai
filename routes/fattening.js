@@ -12,6 +12,7 @@ const {
   decimal,
   positiveInteger,
   requiredText,
+  fatteningBatchCode,
   optionalText,
   scaled,
   calculateFeedStock,
@@ -651,19 +652,30 @@ router.get('/batches', asyncHandler(async (req, res) => {
 
 router.post('/batches', requireRole(...MUTATORS), transactional(async (req, res) => {
   const farm = await requireFarm(req, req.body.farm_id);
-  const code = requiredText(req.body.batch_code, 'Mã lứa', 80);
-  const barnId = req.body.barn_id ? positiveId(req.body.barn_id, 'Chuồng') : null;
-  if (barnId) {
-    const barn = await db.prepare("SELECT id FROM barns WHERE id = ? AND farm_id = ? AND status = 'active'").get(barnId, farm.id);
-    if (!barn) invalid('Chuồng không tồn tại hoặc không thuộc trại này');
-  }
+  const barnId = positiveId(req.body.barn_id, 'Chuồng');
+  const arrivalDate = isoDate(req.body.arrival_date, 'Ngày nhập');
+  const lockedFarm = await db.prepare('SELECT id, status FROM farms WHERE id = ? FOR UPDATE').get(farm.id);
+  if (!lockedFarm || lockedFarm.status !== 'active') invalid('Trại đã lưu trữ, không thể tạo lứa mới', 409);
+  const barn = await db.prepare(
+    "SELECT id, code, name FROM barns WHERE id = ? AND farm_id = ? AND status = 'active'"
+  ).get(barnId, farm.id);
+  if (!barn) invalid('Chuồng không tồn tại hoặc không thuộc trại này');
+  const duplicate = await db.prepare(
+    'SELECT id FROM fattening_batches WHERE farm_id = ? AND barn_id = ? AND arrival_date = ?::date'
+  ).get(farm.id, barnId, arrivalDate);
+  if (duplicate) invalid('Đã có lứa nhập cùng ngày tại chuồng này', 409);
+  const code = fatteningBatchCode(arrivalDate, barn.code, barn.name);
+  const duplicateCode = await db.prepare(
+    'SELECT id FROM fattening_batches WHERE farm_id = ? AND batch_code = ?'
+  ).get(farm.id, code);
+  if (duplicateCode) invalid('Mã lứa tự động đã được sử dụng tại trại này', 409);
   const info = await db.prepare(
     `INSERT INTO fattening_batches (farm_id, barn_id, batch_code, arrival_date, initial_count,
        purchase_weight_kg, farm_weight_kg, note, created_by)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
   ).run(
     farm.id, barnId, code,
-    req.body.arrival_date ? isoDate(req.body.arrival_date, 'Ngày nhập') : null,
+    arrivalDate,
     req.body.initial_count == null || req.body.initial_count === '' ? null : positiveInteger(req.body.initial_count, 'Số con nhập'),
     req.body.purchase_weight_kg == null || req.body.purchase_weight_kg === '' ? null : decimal(req.body.purchase_weight_kg, 'Tổng kg tại chỗ mua'),
     req.body.farm_weight_kg == null || req.body.farm_weight_kg === '' ? null : decimal(req.body.farm_weight_kg, 'Tổng kg tại trại'),

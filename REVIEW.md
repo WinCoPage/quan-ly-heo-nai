@@ -132,3 +132,9 @@ Trước khi cập nhật Render: sao lưu và kiểm tra khả năng khôi ph�
 - Tài khoản chủ trại chỉ đọc dữ liệu Heo gột của các trại gắn đúng hồ sơ; xem được danh sách lứa, báo cáo, Excel và bảng kê thu chi. Không có quyền thêm, sửa, hủy, xóa hoặc quản lý trại.
 - API xác định phạm vi theo `farm_owners` liên kết với tài khoản, không tin cậy trại do trình duyệt gửi. Thay đổi vai trò hoặc hồ sơ liên kết thu hồi phiên đăng nhập cũ.
 - Migration mở rộng role và liên kết tài khoản–hồ sơ theo cách idempotent. Test API giới hạn trại, nhiều trại và từ chối thao tác ghi nằm tại `tests/farm-owner-access.test.js`; cần PostgreSQL cục bộ biệt lập như các test tích hợp Heo gột khác.
+
+## Mã lứa tự động
+
+- Mã lứa mới tự tạo theo định dạng `DDMMYYYYC{số chuồng}`, ví dụ ngày nhập 03/12/2026 tại chuồng số 5 tạo mã `03122026C5`.
+- Ngày nhập và chuồng là bắt buộc khi tạo lứa; cùng trại không thể tạo nhiều lứa trùng ngày nhập tại cùng chuồng. API tự sinh mã và không dùng mã do trình duyệt gửi.
+- Đã kiểm tra hàm sinh mã và xem trước mã trên giao diện. Test API cần PostgreSQL cục bộ biệt lập tại `tests/fattening-batch-code.test.js`.

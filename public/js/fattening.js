@@ -18,6 +18,15 @@ function fatteningTodayIso() {
   return todayVN().toISOString().slice(0, 10);
 }
 
+function fatteningBatchCodePreview(arrivalDate, barnCode, barnName) {
+  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(arrivalDate || '');
+  const barnNumber = [barnCode, barnName]
+    .map((value) => String(value || '').match(/(\d+)$/)?.[1])
+    .find(Boolean);
+  if (!date || !barnNumber || Number(barnNumber) <= 0) return '';
+  return `${date[3]}${date[2]}${date[1]}C${Number(barnNumber)}`;
+}
+
 function fatteningBatchSummary(batch, summary) {
   const activeSales = (batch.sales || []).filter((item) => item.status !== 'cancelled');
   const saleDates = activeSales.map((item) => String(item.sale_date || '').slice(0, 10)).filter(Boolean).sort();
@@ -434,15 +443,15 @@ async function renderFatteningBatches(container, { role, manager, offset = 0 }) 
     ${manager ? `<div class="card"><h3>Tạo lứa Heo gột (ban đầu là nháp)</h3>
       <form id="batchCreateForm" class="form-grid">
         <label>Trại<select name="farm_id" required>${farms.map((farm) => `<option value="${farm.id}">${safeText(farm.name)}</option>`).join('')}</select></label>
-        <label>Mã lứa<input name="batch_code" required maxlength="80"></label>
-        <label>Chuồng (không bắt buộc)<select name="barn_id"><option value="">Chưa chọn</option></select></label>
-        <label>Ngày nhập<input name="arrival_date" type="date"></label>
+        <label>Mã lứa (tự động)<input name="batch_code" required maxlength="80" readonly></label>
+        <label>Chuồng<select name="barn_id" required><option value="">Chọn chuồng</option></select></label>
+        <label>Ngày nhập<input name="arrival_date" type="date" required></label>
         <label>Số con nhập<input name="initial_count" type="number" min="1" step="1"></label>
         <label>Tổng kg tại chỗ mua<input name="purchase_weight_kg" type="text" inputmode="decimal" placeholder="Ví dụ: 2050,5"></label>
         <label>Tổng kg đầu vào tại trại<input name="farm_weight_kg" type="text" inputmode="decimal"></label>
         <label>Ghi chú<input name="note" maxlength="2000"></label>
         <button class="btn-sm primary" type="submit">Lưu nháp</button>
-      </form><p class="hint">Hao hụt vận chuyển = kg tại chỗ mua − kg đầu vào tại trại. Chênh lệch âm được giữ nguyên và cần giải thích ở ghi chú.</p>
+      </form><p class="hint">Mã lứa tự tạo theo ngày nhập + số chuồng (DDMMYYYYC{số chuồng}); không thể tạo lứa trùng ngày tại cùng chuồng. Hao hụt vận chuyển = kg tại chỗ mua − kg đầu vào tại trại. Chênh lệch âm được giữ nguyên và cần giải thích ở ghi chú.</p>
     </div>` : ''}
     <div class="card"><div class="toolbar"><h3>Danh sách lứa</h3><span class="hint">${response.total} lứa</span>${role === 'admin' ? `<label><input id="includeArchivedBatches" type="checkbox" ${includeArchived ? 'checked' : ''}> Hiện lứa đã lưu trữ</label>` : ''}</div>
       <div class="table-wrap"><table><thead><tr><th>Trại</th><th>Mã lứa</th><th>Ngày vào</th><th>Đầu vào (con)</th><th>Bán</th><th>Chết</th><th>Còn</th><th>Kg/Bao</th><th>Trạng thái</th><th></th></tr></thead>
@@ -487,13 +496,31 @@ async function renderFatteningBatches(container, { role, manager, offset = 0 }) 
     const form = container.querySelector('#batchCreateForm');
     const farmSelect = form.querySelector('[name="farm_id"]');
     const barnSelect = form.querySelector('[name="barn_id"]');
+    const batchCode = form.querySelector('[name="batch_code"]');
+    const arrivalDate = form.querySelector('[name="arrival_date"]');
+    const updateBatchCode = () => {
+      const option = barnSelect.selectedOptions[0];
+      batchCode.value = fatteningBatchCodePreview(
+        arrivalDate.value, option?.dataset.barnCode, option?.dataset.barnName,
+      );
+    };
     const loadFarmBarns = async () => {
       const barns = await api(`/fattening/farms/${farmSelect.value}/barns`);
-      barnSelect.innerHTML = `<option value="">Chưa chọn</option>${barns.filter((barn) => barn.status === 'active').map((barn) => `<option value="${barn.id}">${safeText(barn.code)} · ${safeText(barn.name)}</option>`).join('')}`;
+      barnSelect.innerHTML = `<option value="">Chọn chuồng</option>${barns.filter((barn) => barn.status === 'active').map((barn) => `<option value="${barn.id}" data-barn-code="${safeText(barn.code)}" data-barn-name="${safeText(barn.name)}">${safeText(barn.code)} · ${safeText(barn.name)}</option>`).join('')}`;
+      updateBatchCode();
     };
-    farmSelect.addEventListener('change', loadFarmBarns);
+    farmSelect.addEventListener('change', async () => {
+      try {
+        await loadFarmBarns();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
     await loadFarmBarns();
-    form.querySelector('[name="arrival_date"]').value = fatteningTodayIso();
+    arrivalDate.value = fatteningTodayIso();
+    updateBatchCode();
+    barnSelect.addEventListener('change', updateBatchCode);
+    arrivalDate.addEventListener('change', updateBatchCode);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const submit = form.querySelector('[type="submit"]');

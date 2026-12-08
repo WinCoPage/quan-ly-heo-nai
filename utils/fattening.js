@@ -46,6 +46,16 @@ function requiredText(value, label, max = 500) {
   return value.trim();
 }
 
+function fatteningBatchCode(arrivalDate, barnCode, barnName) {
+  const date = isoDate(arrivalDate, 'Ngày nhập');
+  const barnNumber = [barnCode, barnName]
+    .map((value) => String(value || '').match(/(\d+)$/)?.[1])
+    .find(Boolean);
+  if (!barnNumber || Number(barnNumber) <= 0) invalid('Không xác định được số chuồng để tạo mã lứa');
+  const [year, month, day] = date.split('-');
+  return `${day}${month}${year}C${Number(barnNumber)}`;
+}
+
 function optionalText(value, label, max = 1000) {
   if (value == null || value === '') return null;
   if (typeof value !== 'string' || value.length > max) invalid(`${label} không hợp lệ`);
@@ -188,6 +198,7 @@ module.exports = {
   decimal,
   positiveInteger,
   requiredText,
+  fatteningBatchCode,
   optionalText,
   scaled,
   formatScaled,

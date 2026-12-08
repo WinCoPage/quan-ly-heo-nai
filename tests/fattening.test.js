@@ -1,6 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isoDate, decimal, calculateFeedStock, summarizeBatch, validateStockTimeline } = require('../utils/fattening');
+const {
+  isoDate, decimal, calculateFeedStock, summarizeBatch, validateStockTimeline, fatteningBatchCode,
+} = require('../utils/fattening');
+
+test('fattening batch code combines ddmmyyyy with the barn number without separators', () => {
+  assert.equal(fatteningBatchCode('2026-12-03', 'C5', 'Chuồng 5'), '03122026C5');
+  assert.equal(fatteningBatchCode('03/12/2026', '5', 'Chuồng 5'), '03122026C5');
+  assert.throws(() => fatteningBatchCode('2026-12-03', 'C', 'Chuồng'), /Không xác định được số chuồng/);
+});
 
 test('farm feed stock subtracts daily consumption from receipts across batches', () => {
   const result = calculateFeedStock([
