@@ -97,12 +97,12 @@ Trước khi cập nhật Render: sao lưu và kiểm tra khả năng khôi ph�
 
 ## Bảng kê thu chi Heo gột
 
-- Bảng kê gắn với lứa; trại và chuồng được xác định theo lứa, không nhập riêng cho từng khoản. Chỉ tính các khoản thu, chi ngoài lề nhập thủ công, không tự cộng bán heo hoặc cám.
-- Nhân viên thị trường phụ trách được thêm, sửa và hủy kèm lý do; admin được xem tất cả trại, kể cả dữ liệu lưu trữ, nhưng không nhập hoặc sửa. Người xem không được truy cập bảng kê.
-- Có thể ghi cho lứa đã đóng nếu lứa và trại chưa lưu trữ. Các khoản đã hủy không tính tổng, nhưng vẫn xem được trong lịch sử hủy; thao tác tạo, sửa và hủy được ghi vào lịch sử thay đổi dành cho admin.
-- Xóa vĩnh viễn lứa cũng xóa các khoản thu chi của lứa; audit và bản sao lưu được giữ. Bản sao lưu JSON bao gồm bảng thu chi.
-- Schema được tạo tự động khi ứng dụng khởi động; cần sao lưu database trước khi triển khai.
-- Kiểm thử API và giao diện liên quan trên PostgreSQL cục bộ biệt lập: 18 kiểm tra đạt, bao gồm quyền, dữ liệu, lịch sử, xóa lứa và phục hồi khi lỗi audit. Migration được chạy hai lần để kiểm tra tính idempotent.
+- Bảng kê gắn trực tiếp với trại, không phụ thuộc lứa hoặc chuồng. Các khoản mới không lưu `batch_id`; dữ liệu cũ được gắn thêm `farm_id` và giữ `batch_id` tùy chọn để phục vụ lịch sử.
+- Nhân viên thị trường phụ trách được thêm, sửa và hủy kèm lý do; admin và chủ trại chỉ được xem. Người xem không được truy cập bảng kê.
+- Chỉ trại đang hoạt động cho phép ghi, sửa và hủy. Trạng thái lứa không ảnh hưởng đến bảng kê. Các khoản đã hủy không tính tổng nhưng vẫn xem được trong lịch sử; thao tác tạo, sửa và hủy được ghi vào lịch sử thay đổi dành cho admin.
+- Xóa vĩnh viễn lứa không xóa khoản thu chi: liên kết lịch sử với lứa được đặt về `NULL`, còn khoản thu chi và tổng theo trại được giữ nguyên. Bản sao lưu JSON bao gồm bảng thu chi.
+- Schema được migration tự động khi ứng dụng khởi động; cần sao lưu database trước khi triển khai.
+- Kiểm thử giao diện bảng kê chạy độc lập. Kiểm thử API và quyền cần PostgreSQL cục bộ biệt lập và chỉ chạy khi cấu hình rõ `FATTENING_ARCHIVE_TEST_DATABASE_URL`.
 
 ## Cập nhật giao diện tóm tắt chi tiết lứa — 08/12/2026
 

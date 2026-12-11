@@ -94,12 +94,10 @@ if (!testUrl) {
         `north ${suffix}`, `south ${suffix}`,
       ].sort());
 
-      const ownBatch = await db.prepare('SELECT id FROM fattening_batches WHERE farm_id = ?').get(farmIds[0]);
-      const outsideBatch = await db.prepare('SELECT id FROM fattening_batches WHERE farm_id = ?').get(farmIds[2]);
-      assert.equal((await request(`/fattening/batches/${ownBatch.id}/ledger`, 'GET', undefined, token)).status, 200);
-      assert.equal((await request(`/fattening/batches/${outsideBatch.id}/ledger`, 'GET', undefined, token)).status, 403);
+      assert.equal((await request(`/fattening/farms/${farmIds[0]}/ledger`, 'GET', undefined, token)).status, 200);
+      assert.equal((await request(`/fattening/farms/${farmIds[2]}/ledger`, 'GET', undefined, token)).status, 403);
       assert.equal((await request('/fattening/batches', 'POST', {}, token)).status, 403);
-      assert.equal((await request(`/fattening/batches/${ownBatch.id}/ledger`, 'POST', {}, token)).status, 403);
+      assert.equal((await request(`/fattening/farms/${farmIds[0]}/ledger`, 'POST', {}, token)).status, 403);
     } finally {
       if (server) await new Promise((resolve) => server.close(resolve));
       if (farmIds.length) await db.prepare('DELETE FROM farms WHERE id = ANY(?)').run(farmIds);

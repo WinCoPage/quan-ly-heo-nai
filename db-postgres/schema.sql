@@ -287,7 +287,8 @@ CREATE TABLE IF NOT EXISTS fattening_reopen_logs (
 
 CREATE TABLE IF NOT EXISTS fattening_ledger_entries (
   id SERIAL PRIMARY KEY,
-  batch_id INTEGER NOT NULL REFERENCES fattening_batches(id) ON DELETE RESTRICT,
+  farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE RESTRICT,
+  batch_id INTEGER REFERENCES fattening_batches(id) ON DELETE SET NULL,
   entry_date DATE NOT NULL,
   type TEXT NOT NULL CHECK (type IN ('income', 'expense')),
   amount BIGINT NOT NULL CHECK (amount > 0 AND amount <= 9007199254740991),
@@ -301,6 +302,30 @@ CREATE TABLE IF NOT EXISTS fattening_ledger_entries (
   cancelled_at TEXT,
   cancellation_reason TEXT
 );
+
+ALTER TABLE fattening_ledger_entries
+  ADD COLUMN IF NOT EXISTS farm_id INTEGER REFERENCES farms(id) ON DELETE RESTRICT;
+UPDATE fattening_ledger_entries l
+SET farm_id = b.farm_id
+FROM fattening_batches b
+WHERE l.batch_id = b.id AND l.farm_id IS NULL;
+ALTER TABLE fattening_ledger_entries ALTER COLUMN farm_id SET NOT NULL;
+ALTER TABLE fattening_ledger_entries ALTER COLUMN batch_id DROP NOT NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'fattening_ledger_entries'::regclass
+      AND conname = 'fattening_ledger_entries_batch_id_fkey'
+      AND confdeltype = 'n'
+  ) THEN
+    ALTER TABLE fattening_ledger_entries
+      DROP CONSTRAINT IF EXISTS fattening_ledger_entries_batch_id_fkey;
+    ALTER TABLE fattening_ledger_entries
+      ADD CONSTRAINT fattening_ledger_entries_batch_id_fkey
+      FOREIGN KEY (batch_id) REFERENCES fattening_batches(id) ON DELETE SET NULL;
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS farm_feature_permissions (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -339,4 +364,5 @@ CREATE INDEX IF NOT EXISTS idx_fattening_feed_batch_date ON fattening_feed_recor
 CREATE INDEX IF NOT EXISTS idx_fattening_feed_receipts_farm_date ON fattening_feed_receipts(farm_id, entry_date, id);
 CREATE INDEX IF NOT EXISTS idx_fattening_mortality_batch_date ON fattening_mortalities(batch_id, death_date) WHERE status = 'active';
 CREATE INDEX IF NOT EXISTS idx_fattening_ledger_batch_date ON fattening_ledger_entries(batch_id, entry_date, id);
+CREATE INDEX IF NOT EXISTS idx_fattening_ledger_farm_date ON fattening_ledger_entries(farm_id, entry_date, id);
 CREATE INDEX IF NOT EXISTS idx_farm_feature_permissions_farm ON farm_feature_permissions(farm_id, feature);

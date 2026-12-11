@@ -73,7 +73,7 @@ if (!testUrl) {
         assert.equal(login.status, 200, JSON.stringify(login.data));
         user.token = login.data.token;
       }
-      const path = `/fattening/batches/${batchId}/ledger`;
+      const path = `/fattening/farms/${farmId}/ledger`;
       const entry = { entry_date: '2026-01-02', type: 'income', amount: 1250000, description: 'Sale of manure' };
       const call = (path, method, body, who = 'staff') => request(path, method, body, users[who].token);
       const expectStatus = (response, status) => assert.equal(response.status, status, JSON.stringify(response.data));
@@ -103,6 +103,8 @@ if (!testUrl) {
       assert.equal(created.data.description, entry.description);
       assert.equal(created.data.status, 'active');
       assert.equal(created.data.version, 1);
+      assert.equal(created.data.farm_id, farmId);
+      assert.equal(created.data.batch_id, null);
       const id = created.data.id;
       const itemPath = `/fattening/ledger/${id}`;
       const expense = await call(path, 'POST', { ...entry, type: 'expense', amount: 450000, description: 'Transport' });
@@ -180,7 +182,7 @@ if (!testUrl) {
         assert.equal(JSON.parse(audit[2].after_snapshot).cancellation_reason, 'Duplicate');
       });
 
-      await t.test('closed batches remain writable; archived batches and farms are read-only', async () => {
+      await t.test('ledger is independent of batch state but read-only when its farm is archived', async () => {
         await db.prepare("UPDATE fattening_batches SET status = 'closed' WHERE id = ?").run(batchId);
         const closed = await call(path, 'POST', { ...entry, amount: 90000 });
         expectStatus(closed, 201);
@@ -188,28 +190,31 @@ if (!testUrl) {
         expectStatus(await call(closedPath, 'PATCH', { expected_version: 1, amount: 100000 }), 200);
         expectStatus(await call(`${closedPath}/cancel`, 'POST', { expected_version: 2, reason: 'Correction' }), 200);
         const activePath = `/fattening/ledger/${expense.data.id}`;
-        for (const [archive, restore] of [
-          [`/fattening/batches/${batchId}/archive`, `/fattening/batches/${batchId}/restore`],
-          [`/farms/${farmId}/archive`, `/farms/${farmId}/restore`],
-        ]) {
-          expectStatus(await call(archive, 'POST', {}, 'admin'), 200);
-          expectStatus(await call(path, 'GET'), 200);
-          expectStatus(await call(path, 'GET', undefined, 'admin'), 200);
-          expectStatus(await call(path, 'POST', entry), 409);
-          expectStatus(await call(activePath, 'PATCH', { expected_version: 1, amount: 1 }), 409);
-          expectStatus(await call(`${activePath}/cancel`, 'POST', { expected_version: 1, reason: 'Wrong' }), 409);
-          expectStatus(await call(restore, 'POST', {}, 'admin'), 200);
-        }
-        await totals(0, 450000, 3);
+        expectStatus(await call(`/fattening/batches/${batchId}/archive`, 'POST', {}, 'admin'), 200);
+        expectStatus(await call(path, 'GET'), 200);
+        expectStatus(await call(path, 'GET', undefined, 'admin'), 200);
+        const batchArchivedEntry = await call(path, 'POST', { ...entry, type: 'income', amount: 50000 });
+        expectStatus(batchArchivedEntry, 201);
+        expectStatus(await call(`/fattening/batches/${batchId}/restore`, 'POST', {}, 'admin'), 200);
+
+        expectStatus(await call(`/farms/${farmId}/archive`, 'POST', {}, 'admin'), 200);
+        expectStatus(await call(path, 'GET'), 200);
+        expectStatus(await call(path, 'GET', undefined, 'admin'), 200);
+        expectStatus(await call(path, 'POST', entry), 409);
+        expectStatus(await call(activePath, 'PATCH', { expected_version: 1, amount: 1 }), 409);
+        expectStatus(await call(`${activePath}/cancel`, 'POST', { expected_version: 1, reason: 'Wrong' }), 409);
+        expectStatus(await call(`/farms/${farmId}/restore`, 'POST', {}, 'admin'), 200);
+        await totals(50000, 450000, 4);
       });
 
-      await t.test('batch deletion rolls back on audit failure, then deletes entries and preserves audit', async () => {
+      await t.test('batch deletion rolls back on audit failure, then preserves farm ledger and audit', async () => {
+        await db.prepare('UPDATE fattening_ledger_entries SET batch_id = ? WHERE farm_id = ?').run(batchId, farmId);
         const current = await db.prepare('SELECT version FROM fattening_batches WHERE id = ?').get(batchId);
         const deletePath = `/fattening/batches/${batchId}`;
         expectStatus(await call(deletePath, 'DELETE', { expected_version: current.version }, 'admin'), 403);
         expectStatus(await call(deletePath, 'DELETE', { expected_version: current.version }, 'other'), 403);
         expectStatus(await call(deletePath, 'DELETE', { expected_version: current.version - 1 }), 409);
-        await totals(0, 450000, 3);
+        await totals(50000, 450000, 4);
 
         await db.query(`CREATE FUNCTION ${trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
           BEGIN
@@ -224,20 +229,29 @@ if (!testUrl) {
         triggerCreated = true;
         expectStatus(await call(deletePath, 'DELETE', { expected_version: current.version }), 500);
         assert.ok(await db.prepare('SELECT id FROM fattening_batches WHERE id = ?').get(batchId));
-        await totals(0, 450000, 3);
+        assert.equal((await db.prepare('SELECT COUNT(*)::int AS count FROM fattening_ledger_entries WHERE batch_id = ?').get(batchId)).count, 4);
+        await totals(50000, 450000, 4);
         await db.query(`DROP TRIGGER ${trigger} ON audit_logs`);
         triggerCreated = false;
         await db.query(`DROP FUNCTION ${trigger}()`);
         functionCreated = false;
 
-        expectStatus(await call(deletePath, 'DELETE', { expected_version: current.version }), 200);
+        const deletedBatch = await call(deletePath, 'DELETE', { expected_version: current.version });
+        expectStatus(deletedBatch, 200);
+        assert.match(deletedBatch.data.message, /bảng kê thu chi theo trại được giữ nguyên/);
         assert.equal(await db.prepare('SELECT id FROM fattening_batches WHERE id = ?').get(batchId), undefined);
+        const preserved = await db.prepare(
+          'SELECT COUNT(*)::int AS count FROM fattening_ledger_entries WHERE farm_id = ?'
+        ).get(farmId);
+        assert.equal(preserved.count, 4);
         assert.equal((await db.prepare('SELECT COUNT(*)::int AS count FROM fattening_ledger_entries WHERE batch_id = ?').get(batchId)).count, 0);
+        await totals(50000, 450000, 4);
         const deletion = await db.prepare(
           "SELECT actor_id, before_snapshot FROM audit_logs WHERE entity_type = 'fattening_batch' AND entity_id = ? AND action = 'delete_permanently'"
         ).get(batchId);
         assert.equal(deletion.actor_id, users.staff.id);
-        assert.equal(JSON.parse(deletion.before_snapshot).deleted.ledger_entries, 3);
+        assert.equal(JSON.parse(deletion.before_snapshot).deleted.ledger_entries, undefined);
+        assert.equal(JSON.parse(deletion.before_snapshot).deleted.ledger_entries_preserved_at_farm, 4);
         assert.equal((await db.prepare(
           "SELECT COUNT(*)::int AS count FROM audit_logs WHERE entity_type = 'fattening_ledger_entry' AND entity_id = ?"
         ).get(id)).count, 3);
@@ -247,7 +261,7 @@ if (!testUrl) {
       if (triggerCreated) await db.query(`DROP TRIGGER IF EXISTS ${trigger} ON audit_logs`);
       if (functionCreated) await db.query(`DROP FUNCTION IF EXISTS ${trigger}()`);
       if (batchId) {
-        await db.prepare('DELETE FROM fattening_ledger_entries WHERE batch_id = ?').run(batchId);
+        await db.prepare('DELETE FROM fattening_ledger_entries WHERE farm_id = ?').run(farmId);
         await db.prepare('DELETE FROM fattening_batches WHERE id = ?').run(batchId);
       }
       if (userIds.length) {

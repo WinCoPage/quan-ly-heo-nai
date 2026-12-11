@@ -20,7 +20,6 @@ async function setup(role = 'market_staff') {
     focus() {},
   });
   const farm = element();
-  const batch = element();
   const info = element();
   const title = element();
   const cancelEdit = element();
@@ -43,7 +42,7 @@ async function setup(role = 'market_staff') {
   })[selector] || [];
   const container = element();
   container.querySelector = (selector) => ({
-    '#ledgerFarm': farm, '#ledgerBatch': batch, '#ledgerBatchInfo': info, '#ledgerContent': content,
+    '#ledgerFarm': farm, '#ledgerFarmInfo': info, '#ledgerContent': content,
   })[selector];
   let failRefresh = false;
   const context = {
@@ -56,16 +55,10 @@ async function setup(role = 'market_staff') {
     },
     api: async (url, options) => {
       calls.push({ url, options });
-      if (url.startsWith('/fattening/farms')) return [{ id: 1, name: 'Trại', status: 'active' }];
-      if (url.startsWith('/fattening/batches?')) {
-        const secondPage = url.includes('offset=500');
-        const rows = secondPage ? [{
-          id: 501, batch_code: 'Lứa 501', barn_code: 'C1', barn_name: 'Chuồng 1',
-          barn_status: 'archived', status: 'closed',
-        }] : Array.from({ length: 500 }, (_, i) => ({ id: i + 1, batch_code: `Lứa ${i + 1}` }));
-        return { rows, total: 501 };
+      if (url === '/fattening/farms' || url === '/fattening/farms?include_archived=1') {
+        return [{ id: 1, name: 'Trại', status: 'active' }];
       }
-      if (url === '/fattening/batches/501/ledger' && !options) {
+      if (url === '/fattening/farms/1/ledger' && !options) {
         if (failRefresh) throw new Error('Mất kết nối');
         return { rows: entries, total_income: 100, total_expense: 0, balance: 100 };
       }
@@ -78,17 +71,17 @@ async function setup(role = 'market_staff') {
   await context.renderFatteningLedger(container, { role });
   farm.value = '1';
   await farm.handlers.change();
-  batch.value = '501';
-  await batch.handlers.change();
-  return { calls, alerts, farm, batch, info, content, form, fields, edit, cancel, submit,
+  return { calls, alerts, farm, info, content, form, fields, edit, cancel, submit,
     setFailRefresh: () => { failRefresh = true; } };
 }
 
-test('ledger loads every batch page and shows closed batches and archived barns', async () => {
+test('ledger is selected and loaded by farm without requesting batches', async () => {
   const ui = await setup();
-  assert.equal(ui.calls.filter((call) => call.url.startsWith('/fattening/batches?')).length, 2);
-  assert.match(ui.batch.innerHTML, /Lứa 501/);
-  assert.match(ui.info.textContent, /Chuồng 1 \(đã lưu trữ\).*Đã đóng/);
+  assert.equal(ui.calls[0].url, '/fattening/farms');
+  assert.equal(ui.calls[1].url, '/fattening/farms/1/ledger');
+  assert.ok(ui.calls.every((call) => !call.url.includes('/batches')));
+  assert.doesNotMatch(ui.content.innerHTML, /lứa|chuồng/i);
+  assert.match(ui.info.textContent, /Trại: Trại/);
   assert.match(ui.content.innerHTML, /Tổng thu/);
   assert.match(ui.content.innerHTML, /Lịch sử khoản đã hủy/);
   assert.match(ui.content.innerHTML, /Nhầm/);
@@ -109,13 +102,15 @@ test('staff edit and cancel send versions, and a successful save reports refresh
   assert.deepEqual(JSON.parse(cancel.options.body), { reason: 'Ghi nhầm', expected_version: 1 });
   ui.setFailRefresh();
   await ui.form.handlers.submit({ preventDefault() {} });
+  const create = ui.calls.find((call) => call.url === '/fattening/farms/1/ledger' && call.options?.method === 'POST');
+  assert.ok(create);
   assert.match(ui.alerts[0], /Đã lưu khoản thu chi, nhưng không tải lại được bảng kê/);
 });
 
 test('admin can view archived data without mutation controls', async () => {
   const ui = await setup('admin');
   assert.match(ui.calls[0].url, /include_archived=1/);
-  assert.match(ui.calls[1].url, /include_archived=1/);
+  assert.equal(ui.calls[1].url, '/fattening/farms/1/ledger');
   assert.match(ui.content.innerHTML, /Admin chỉ xem bảng kê/);
   assert.doesNotMatch(ui.content.innerHTML, /id="ledgerForm"/);
   assert.doesNotMatch(ui.content.innerHTML, /data-edit-ledger/);

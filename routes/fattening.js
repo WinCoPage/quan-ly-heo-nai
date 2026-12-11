@@ -169,12 +169,12 @@ function ledgerAmount(value) {
   return Number(value);
 }
 
-async function ledgerTotals(batchId) {
+async function ledgerTotals(farmId) {
   const totals = await db.prepare(
     `SELECT COALESCE(SUM(amount) FILTER (WHERE type = 'income'), 0) AS income,
             COALESCE(SUM(amount) FILTER (WHERE type = 'expense'), 0) AS expense
-     FROM fattening_ledger_entries WHERE batch_id = ? AND status = 'active'`
-  ).get(batchId);
+     FROM fattening_ledger_entries WHERE farm_id = ? AND status = 'active'`
+  ).get(farmId);
   const income = Number(totals.income);
   const expense = Number(totals.expense);
   if (!Number.isSafeInteger(income) || !Number.isSafeInteger(expense)) {
@@ -185,16 +185,21 @@ async function ledgerTotals(batchId) {
 
 async function lockLedgerEntry(req, entryId) {
   const id = positiveId(entryId, 'Khoản thu chi');
-  const entry = await db.prepare('SELECT batch_id FROM fattening_ledger_entries WHERE id = ?').get(id);
+  const entry = await db.prepare('SELECT farm_id FROM fattening_ledger_entries WHERE id = ?').get(id);
   if (!entry) invalid('Không tìm thấy khoản thu chi', 404);
-  const batch = await requireBatch(req, entry.batch_id, { lock: true });
-  const current = await db.prepare('SELECT *, entry_date::text AS entry_date FROM fattening_ledger_entries WHERE id = ? FOR UPDATE').get(id);
+  await requireFarm(req, entry.farm_id, { active: false });
+  const farm = await db.prepare('SELECT * FROM farms WHERE id = ? FOR UPDATE').get(entry.farm_id);
+  if (!farm) invalid('Không tìm thấy trại của khoản thu chi', 404);
+  if (farm.status !== 'active') invalid('Trại đã lưu trữ, không thể ghi nghiệp vụ mới', 409);
+  const current = await db.prepare(
+    'SELECT *, entry_date::text AS entry_date FROM fattening_ledger_entries WHERE id = ? FOR UPDATE'
+  ).get(id);
   if (!current) invalid('Không tìm thấy khoản thu chi', 404);
   if (!Number.isInteger(Number(req.body.expected_version)) || Number(req.body.expected_version) !== current.version) {
     invalid('Khoản thu chi đã được người khác cập nhật. Tải lại dữ liệu trước khi sửa.', 409);
   }
   if (current.status !== 'active') invalid('Khoản thu chi đã hủy', 409);
-  return { id, batch, current };
+  return { id, farm, current };
 }
 
 function addBatchFilter(filters, params, column, value) {
@@ -692,42 +697,32 @@ router.get('/batches/:id', asyncHandler(async (req, res) => {
   res.json(await batchDetails(batch, { includeFeedStock: true }));
 }));
 
-router.get('/batches/:id/ledger', requireRole('admin', 'market_staff', 'farm_owner'), asyncHandler(async (req, res) => {
-  const batch = await requireBatch(req, req.params.id, { activeFarm: false, allowArchived: true });
+router.get('/farms/:farmId/ledger', requireRole('admin', 'market_staff', 'farm_owner'), asyncHandler(async (req, res) => {
+  const farm = await requireFarm(req, req.params.farmId, { active: false });
   const rows = await db.prepare(
     `SELECT l.*, l.entry_date::text AS entry_date, u.full_name AS creator_name, u.username AS creator_username
      FROM fattening_ledger_entries l LEFT JOIN users u ON u.id = l.created_by
-     WHERE l.batch_id = ? ORDER BY l.entry_date DESC, l.id DESC`
-  ).all(batch.id);
-  let income = 0n;
-  let expense = 0n;
-  for (const row of rows) {
-    if (row.status !== 'active') continue;
-    if (row.type === 'income') income += BigInt(row.amount);
-    else expense += BigInt(row.amount);
-  }
-  if (income > BigInt(Number.MAX_SAFE_INTEGER) || expense > BigInt(Number.MAX_SAFE_INTEGER)) {
-    invalid('Tổng thu hoặc chi vượt giới hạn cho phép', 409);
-  }
+     WHERE l.farm_id = ? ORDER BY l.entry_date DESC, l.id DESC`
+  ).all(farm.id);
+  const totals = await ledgerTotals(farm.id);
   res.json({ rows: rows.map((row) => ({ ...row, amount: Number(row.amount) })),
-    total_income: Number(income), total_expense: Number(expense), balance: Number(income - expense) });
+    ...totals });
 }));
 
-router.post('/batches/:id/ledger', requireRole('market_staff'), transactional(async (req, res) => {
-  const batch = await requireBatch(req, req.params.id, { lock: true });
+router.post('/farms/:farmId/ledger', requireRole('market_staff'), transactional(async (req, res) => {
+  const farm = await lockActiveFarmForFeedStock(req, req.params.farmId);
   const info = await db.prepare(
-    `INSERT INTO fattening_ledger_entries (batch_id, entry_date, type, amount, description, created_by)
+    `INSERT INTO fattening_ledger_entries (farm_id, entry_date, type, amount, description, created_by)
      VALUES (?, ?, ?, ?, ?, ?) RETURNING *, entry_date::text AS entry_date`
-  ).run(batch.id, isoDate(req.body.entry_date, 'Ngày'), ledgerType(req.body.type),
+  ).run(farm.id, isoDate(req.body.entry_date, 'Ngày'), ledgerType(req.body.type),
     ledgerAmount(req.body.amount), requiredText(req.body.description, 'Nội dung', 1000), req.user.id);
-  await ledgerTotals(batch.id);
-  await db.prepare('UPDATE fattening_batches SET version = version + 1, updated_at = now_utc_text() WHERE id = ?').run(batch.id);
+  await ledgerTotals(farm.id);
   await recordAudit(db, req.user, 'fattening_ledger_entry', info.rows[0].id, 'create', null, info.rows[0]);
   res.status(201).json({ ...info.rows[0], amount: Number(info.rows[0].amount) });
 }));
 
 router.patch('/ledger/:id', requireRole('market_staff'), transactional(async (req, res) => {
-  const { id, batch, current } = await lockLedgerEntry(req, req.params.id);
+  const { id, farm, current } = await lockLedgerEntry(req, req.params.id);
   const date = req.body.entry_date === undefined ? dateOnly(current.entry_date) : isoDate(req.body.entry_date, 'Ngày');
   const type = req.body.type === undefined ? current.type : ledgerType(req.body.type);
   const amount = req.body.amount === undefined ? ledgerAmount(current.amount) : ledgerAmount(req.body.amount);
@@ -736,21 +731,20 @@ router.patch('/ledger/:id', requireRole('market_staff'), transactional(async (re
     `UPDATE fattening_ledger_entries SET entry_date = ?, type = ?, amount = ?, description = ?,
        version = version + 1, updated_at = now_utc_text() WHERE id = ? RETURNING *, entry_date::text AS entry_date`
   ).run(date, type, amount, description, id);
-  await ledgerTotals(batch.id);
-  await db.prepare('UPDATE fattening_batches SET version = version + 1, updated_at = now_utc_text() WHERE id = ?').run(batch.id);
+  await ledgerTotals(farm.id);
   await recordAudit(db, req.user, 'fattening_ledger_entry', id, 'update', current, updated.rows[0]);
   res.json({ ...updated.rows[0], amount: Number(updated.rows[0].amount) });
 }));
 
 router.post('/ledger/:id/cancel', requireRole('market_staff'), transactional(async (req, res) => {
-  const { id, batch, current } = await lockLedgerEntry(req, req.params.id);
+  const { id, farm, current } = await lockLedgerEntry(req, req.params.id);
   const reason = requiredText(req.body.reason, 'Lý do hủy', 1000);
   const updated = await db.prepare(
     `UPDATE fattening_ledger_entries SET status = 'cancelled', cancellation_reason = ?, cancelled_by = ?,
        cancelled_at = now_utc_text(), updated_at = now_utc_text(), version = version + 1
      WHERE id = ? RETURNING *, entry_date::text AS entry_date`
   ).run(reason, req.user.id, id);
-  await db.prepare('UPDATE fattening_batches SET version = version + 1, updated_at = now_utc_text() WHERE id = ?').run(batch.id);
+  await ledgerTotals(farm.id);
   await recordAudit(db, req.user, 'fattening_ledger_entry', id, 'cancel', current, updated.rows[0]);
   res.json({ ...updated.rows[0], amount: Number(updated.rows[0].amount) });
 }));
@@ -759,20 +753,23 @@ router.delete('/batches/:id', requireRole('market_staff'), transactional(async (
   const id = positiveId(req.params.id, 'Lứa');
   const batch = await requireBatch(req, id, { activeFarm: false, lock: true });
   await assertVersion('fattening_batches', id, req.body?.expected_version, 'Lứa');
+  const preservedLedgerEntries = await db.prepare(
+    'SELECT COUNT(*)::int AS count FROM fattening_ledger_entries WHERE batch_id = ?'
+  ).get(id);
   const deleted = {};
   for (const [table, key] of [
     ['fattening_sales', 'sales'],
     ['fattening_feed_records', 'feed_records'],
     ['fattening_mortalities', 'mortalities'],
     ['fattening_reopen_logs', 'reopen_logs'],
-    ['fattening_ledger_entries', 'ledger_entries'],
   ]) {
     deleted[key] = (await db.prepare(`DELETE FROM ${table} WHERE batch_id = ?`).run(id)).changes;
   }
+  deleted.ledger_entries_preserved_at_farm = preservedLedgerEntries.count;
   await db.prepare('DELETE FROM fattening_batches WHERE id = ?').run(id);
   await recordAudit(db, req.user, 'fattening_batch', id, 'delete_permanently',
     { farm_id: batch.farm_id, batch_code: batch.batch_code, status: batch.status, deleted }, null);
-  res.json({ message: 'Đã xóa vĩnh viễn lứa và dữ liệu liên quan' });
+  res.json({ message: 'Đã xóa vĩnh viễn lứa và dữ liệu liên quan; bảng kê thu chi theo trại được giữ nguyên' });
 }));
 
 router.post('/batches/:id/archive', requireRole('admin'), transactional(async (req, res) => {
